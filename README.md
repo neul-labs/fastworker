@@ -7,9 +7,11 @@
 [![Downloads](https://static.pepy.tech/badge/fastworker)](https://pepy.tech/project/fastworker)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
-[![Docs](https://img.shields.io/badge/docs-mkdocs-blue.svg)](https://neul-labs.github.io/fastworker/)
+[![Docs](https://img.shields.io/badge/docs-neullabs.com-blue.svg)](https://docs.neullabs.com/fastworker)
 
-Background tasks in 30 seconds. Zero infrastructure.
+Background tasks in Python with zero infrastructure — a brokerless Celery/Redis alternative. Background tasks in 30 seconds, no broker to run.
+
+**[Site](https://fastworker.neullabs.com) · [Docs](https://docs.neullabs.com/fastworker) · [Repository](https://github.com/neul-labs/fastworker)**
 
 ```bash
 pip install fastworker
@@ -330,3 +332,16 @@ uv run ruff check .
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Part of the Neul Labs toolchain
+
+FastWorker is part of the Neul Labs orchestration toolchain:
+
+| Project | Description |
+|---------|-------------|
+| [brat](https://github.com/neul-labs/brat) | Multi-agent harness for AI coding tools — crash-safe state, parallel execution. |
+| [ringlet](https://github.com/neul-labs/ringlet) | One CLI to rule all your coding agents. |
+| [m9m](https://github.com/neul-labs/m9m) | The n8n alternative without the bugs — one Go binary. |
+| [conductor](https://github.com/neul-labs/conductor) | Multi-agent CLI orchestrator for AI coding agents. |
+
+Learn more at [neullabs.com](https://www.neullabs.com).

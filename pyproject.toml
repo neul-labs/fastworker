@@ -1,12 +1,12 @@
 [project]
 name = "fastworker"
 version = "0.3.0"
-description = "A brokerless task queue using nng patterns"
-authors = [{name = "Dipankar Sarkar", email = "me@dipankar.name"}]
+description = "Background tasks in Python with zero infrastructure — a brokerless Celery/Redis alternative."
+authors = [{name = "Neul Labs", email = "contact@neullabs.com"}]
 license = {text = "MIT"}
 readme = "README.md"
 requires-python = ">=3.12"
-keywords = ["task-queue", "celery", "nng", "brokerless", "async", "fastapi"]
+keywords = ["task-queue", "job-queue", "background-jobs", "celery", "nng", "brokerless", "async", "fastapi"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
@@ -32,9 +32,9 @@ telemetry = [
 fastapi = ["fastapi>=0.100.0"]
 
 [project.urls]
-Homepage = "https://github.com/neul-labs/fastworker"
+Homepage = "https://fastworker.neullabs.com"
 Repository = "https://github.com/neul-labs/fastworker"
-Documentation = "https://github.com/neul-labs/fastworker/blob/main/documentation/docs/index.md"
+Documentation = "https://docs.neullabs.com/fastworker"
 
 [project.scripts]
 fastworker = "fastworker.cli:main"
