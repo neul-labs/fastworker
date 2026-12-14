@@ -60,6 +60,18 @@ When reporting bugs, please include:
 - **New networking patterns**
 - **Integration examples**
 
+## Finding something to work on
+
+Open work for this project is on the Neul Labs public roadmap board: https://github.com/orgs/neul-labs/projects/1 (filter by the `fastworker` repository). Each item has a priority (P0 to P2) and a size (S is under two hours, M is about a day, L is several days).
+
+- `good first issue`: small and self-contained, a good way to learn the codebase
+- `help wanted`: the maintainers would welcome a contribution
+- `agent-ready`: names the files involved and has "Done when" criteria, so it suits a coding agent
+
+Comment on an issue to claim it before you start, so nobody duplicates the work. Ask questions in this repository's [Q&A discussions](https://github.com/neul-labs/fastworker/discussions/categories/q-a).
+
+If you'd like ongoing guidance while you contribute, see the [Open Source Mentorship Programme](https://github.com/orgs/neul-labs/discussions/1). The organization-wide [contributing guide](https://github.com/neul-labs/.github/blob/main/CONTRIBUTING.md) and [code of conduct](https://github.com/neul-labs/.github/blob/main/CODE_OF_CONDUCT.md) also apply.
+
 ## Code of Conduct
 
 - Be respectful and constructive
