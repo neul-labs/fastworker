@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: '23 4 * * 1'
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -37,3 +42,25 @@ jobs:
 
       - name: Run tests
         run: uv run pytest --ignore=tests/test_discovery.py --ignore=tests/integration_test.py -v
+
+  pip-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "0.11.8"
+
+      - name: Audit locked runtime dependencies
+        shell: bash
+        run: |
+          requirements=$(mktemp)
+          trap 'rm -f "$requirements"' EXIT
+          uv export --locked --no-dev --all-extras --no-emit-project --quiet --output-file "$requirements"
+          ignores=()
+          while read -r advisory reason; do
+            ignores+=(--ignore-vuln "$advisory")
+          done < .github/pip-audit-ignore.txt
+          uvx pip-audit --disable-pip --require-hashes --progress-spinner off -r "$requirements" "${ignores[@]}"

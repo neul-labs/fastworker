@@ -1,0 +1,10 @@
+PYSEC-2026-4025 # Fixed in anyio 4.14.2. The dependency bump is left to the maintainers.
+PYSEC-2026-4024 # Fixed in anyio 4.14.2. The dependency bump is left to the maintainers.
+PYSEC-2026-215 # Fixed in idna 3.15. The dependency bump is left to the maintainers.
+CVE-2026-114603 # Fixed in opentelemetry-api 1.45.1. The dependency bump is left to the maintainers.
+CVE-2026-126360 # Fixed in opentelemetry-api 1.45.2. The dependency bump is left to the maintainers.
+PYSEC-2026-161 # Fixed in starlette 1.0.1. The dependency bump is left to the maintainers.
+PYSEC-2026-2281 # Fixed in starlette 1.1.0. The dependency bump is left to the maintainers.
+PYSEC-2026-2280 # Fixed in starlette 1.1.0. The dependency bump is left to the maintainers.
+PYSEC-2026-249 # Fixed in starlette 1.3.1. The dependency bump is left to the maintainers.
+PYSEC-2026-248 # Fixed in starlette 1.3.0. The dependency bump is left to the maintainers.
