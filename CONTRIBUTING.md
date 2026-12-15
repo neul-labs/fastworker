@@ -31,6 +31,25 @@ Thank you for your interest in contributing to FastWorker!
 - Ensure all tests pass: `uv run pytest`
 - Aim for good test coverage of new code
 
+### Dependency audit
+
+Run the CI vulnerability audit from the repository root with Bash and uv.
+It checks the locked runtime dependencies, including all optional extras.
+
+```bash
+(
+  set -euo pipefail
+  requirements=$(mktemp)
+  trap 'rm -f "$requirements"' EXIT
+  uv export --locked --no-dev --all-extras --no-emit-project --quiet --output-file "$requirements"
+  ignores=()
+  while read -r advisory reason; do
+    ignores+=(--ignore-vuln "$advisory")
+  done < .github/pip-audit-ignore.txt
+  uvx pip-audit --disable-pip --require-hashes --progress-spinner off -r "$requirements" "${ignores[@]}"
+)
+```
+
 ### Commits
 - Use clear, descriptive commit messages
 - Reference issue numbers when applicable
