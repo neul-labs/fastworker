@@ -33,6 +33,8 @@ DEFAULT_SHUTDOWN_TIMEOUT = 30.0  # 30 seconds for graceful drain
 class Worker:
     """Worker that executes tasks using nng patterns with built-in service discovery."""
 
+    role = "worker"  # Reported by the liveness probe
+
     def __init__(
         self,
         worker_id: str,
@@ -228,6 +230,16 @@ class Worker:
                 # Receive task
                 data = await respondent.recv()
                 task_data = TaskSerializer.deserialize(data, self.serialization_format)
+
+                # Control message from `fastworker health`, not a task
+                if isinstance(task_data, dict) and task_data.get("action") == "health":
+                    await respondent.send(
+                        TaskSerializer.serialize(
+                            {"status": "ok", "role": self.role, "workers": 1, "queue_depth": 0},
+                            self.serialization_format,
+                        )
+                    )
+                    continue
 
                 # Create task object
                 task = Task(**task_data)

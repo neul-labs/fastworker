@@ -26,6 +26,8 @@ class SubWorker(Worker):
     - FASTWORKER_SERIALIZATION_FORMAT: Serialization format (JSON or PICKLE)
     """
 
+    role = "subworker"
+
     def __init__(
         self,
         worker_id: Optional[str] = None,

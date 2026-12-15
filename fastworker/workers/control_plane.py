@@ -43,6 +43,8 @@ class ControlPlaneWorker(Worker):
     - FASTWORKER_GUI_PORT: GUI server port (default: 8080)
     """
 
+    role = "control-plane"
+
     def __init__(
         self,
         worker_id: Optional[str] = None,
@@ -467,6 +469,19 @@ class ControlPlaneWorker(Worker):
                 # Check for batch submission
                 if isinstance(task_data, dict) and task_data.get("action") == "batch_submit":
                     await self._handle_batch_submit(task_data["tasks"], respondent, priority)
+                    continue
+
+                # Control message from `fastworker health`, not a task
+                if isinstance(task_data, dict) and task_data.get("action") == "health":
+                    reply = {
+                        "status": "ok",
+                        "role": self.role,
+                        "workers": len(self.subworkers) + 1,
+                        "queue_depth": sum(len(queue) for queue in self.task_queue.values()),
+                    }
+                    await respondent.send(
+                        TaskSerializer.serialize(reply, self.serialization_format)
+                    )
                     continue
 
                 task = Task(**task_data)

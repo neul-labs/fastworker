@@ -3,13 +3,17 @@
 import argparse
 import asyncio
 import importlib
+import json
 import logging
 import math
+import sys
 from time import monotonic
 
 from fastworker.clients.client import Client
+from fastworker.patterns.nng_patterns import ReqRepPattern
 from fastworker.tasks.models import TaskResult, TaskStatus
 from fastworker.tasks.registry import task_registry
+from fastworker.tasks.serializer import TaskSerializer
 from fastworker.workers.control_plane import ControlPlaneWorker
 from fastworker.workers.subworker import SubWorker
 from fastworker.workers.worker import Worker
@@ -382,6 +386,43 @@ def get_task_status(args):
     return exit_code
 
 
+def check_health(args):
+    """Probe a control plane or subworker; exit 0 if it answers, 1 if it does not."""
+    address = args.address
+    # A refused dial makes pynng log a whole traceback at ERROR; a probe prints one line
+    logging.getLogger("pynng.nng").setLevel(logging.CRITICAL)
+
+    async def probe():
+        requester = ReqRepPattern(address, is_server=False)
+        await requester.start()
+        # pynng sends and receives block forever by default, and its async calls
+        # cannot be cancelled, so bound both on the socket itself
+        requester.socket.recv_timeout = requester.socket.send_timeout = int(args.timeout * 1000)
+        try:
+            await requester.send(TaskSerializer.serialize({"action": "health"}))
+            return TaskSerializer.deserialize(await requester.recv())
+        finally:
+            requester.close()
+
+    try:
+        reply = asyncio.run(probe())
+    except Exception as e:
+        reason = str(e) or type(e).__name__
+        print(f"health: {address} did not answer within {args.timeout}s: {reason}", file=sys.stderr)
+        return 1
+
+    if not isinstance(reply, dict) or reply.get("status") != "ok":
+        print(f"health: unexpected reply from {address}: {reply!r}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(reply))
+    else:
+        details = " ".join(f"{key}={value}" for key, value in reply.items() if key != "status")
+        print(f"{reply['status']} {address} {details}".rstrip())
+    return 0
+
+
 def main():
     """Main CLI entry point."""
     parser = argparse.ArgumentParser(description="FastWorker CLI - Brokerless task queue using nng")
@@ -570,6 +611,21 @@ def main():
     )
     status_parser.set_defaults(func=get_task_status)
 
+    # Health command
+    health_parser = subparsers.add_parser(
+        "health", help="Probe a control plane or subworker (exit 0 if it answers)"
+    )
+    health_parser.add_argument(
+        "--address",
+        default="tcp://127.0.0.1:5555",
+        help="Control plane or subworker base address (default: tcp://127.0.0.1:5555)",
+    )
+    health_parser.add_argument(
+        "--timeout", type=float, default=2.0, help="Seconds to wait for an answer (default: 2)"
+    )
+    health_parser.add_argument("--json", action="store_true", help="Print the reply as JSON")
+    health_parser.set_defaults(func=check_health)
+
     # Parse arguments
     args = parser.parse_args()
 
@@ -581,8 +637,8 @@ def main():
         parser.print_help()
         return
 
-    # Call the appropriate function
-    args.func(args)
+    # Call the appropriate function; its return value becomes the process exit code
+    return args.func(args)
 
 
 if __name__ == "__main__":
