@@ -119,7 +119,7 @@ def submit_task(args):
             print("Waiting for result...")
 
             # Poll for result (with timeout)
-            max_wait = 60  # 60 seconds max wait
+            max_wait = args.timeout
             wait_interval = 0.1
             waited = 0.0
 
@@ -434,6 +434,12 @@ def main():
         type=float,
         default=None,
         help="Delay execution by N seconds",
+    )
+    submit_parser.add_argument(
+        "--timeout",
+        type=float,
+        default=60.0,
+        help="Max seconds to wait for task result in blocking mode (default: 60.0)",
     )
     submit_parser.set_defaults(func=submit_task)
 
