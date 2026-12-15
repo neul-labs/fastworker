@@ -27,7 +27,7 @@ dependencies = [
 telemetry = [
     "opentelemetry-api>=1.20.0",
     "opentelemetry-sdk>=1.20.0",
-    "opentelemetry-exporter-otlp-proto-grpc>=1.20.0",
+    "opentelemetry-exporter-otlp-proto-grpc>=1.46.1",
 ]
 fastapi = ["fastapi>=0.100.0"]
 
