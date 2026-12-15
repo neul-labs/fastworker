@@ -118,6 +118,7 @@ The dashboard opens at http://127.0.0.1:8080.
 Submit tasks:
 ```bash
 fastworker submit --task-name add --args 5 3
+fastworker submit --task-name add --args 5 3 --timeout 120
 fastworker submit --task-name add --args 10 20 --non-blocking
 ```
 
@@ -268,6 +269,10 @@ fastworker list --task-modules mytasks --tree
 fastworker status --task-id <uuid>
 fastworker cancel --task-id <uuid>
 ```
+
+In blocking mode, `submit --timeout SECONDS` waits up to the given number of seconds for a result
+(default: 60). Use a positive, finite number. If the wait expires, the task can still run and
+you can use its ID with `fastworker status --task-id <uuid>`.
 
 ## Dashboard
 

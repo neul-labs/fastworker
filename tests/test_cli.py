@@ -1,8 +1,12 @@
 """Test cases for FastWorker CLI."""
 
-from unittest.mock import Mock, patch
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import AsyncMock, Mock, patch
+
+import pytest
 
 from fastworker.cli import list_tasks, load_tasks, main, start_worker, submit_task
+from fastworker.tasks.models import TaskResult, TaskStatus
 
 
 def test_load_tasks_success():
@@ -150,6 +154,50 @@ def test_main_with_submit_command():
         with patch("fastworker.cli.submit_task") as mock_submit:
             main()
             mock_submit.assert_called_once()
+            assert mock_submit.call_args.args[0].timeout == 60.0
+
+
+def test_submit_timeout_reports_pending_task(monkeypatch, capsys):
+    task_id = "pending-task"
+    client = Mock(
+        start=AsyncMock(),
+        delay=AsyncMock(return_value=task_id),
+        get_result=Mock(return_value=TaskResult(task_id=task_id, status=TaskStatus.PENDING)),
+    )
+    monkeypatch.setattr("fastworker.cli.Client", Mock(return_value=client))
+    monkeypatch.setattr(
+        "sys.argv", ["fastworker", "submit", "--task-name", "example", "--timeout", "0.125"]
+    )
+    now = 0.0
+
+    async def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    monkeypatch.setattr("fastworker.cli.monotonic", lambda: now)
+    monkeypatch.setattr("fastworker.cli.asyncio.sleep", sleep)
+
+    # Keep the CLI's asyncio.run() from clearing the test runner's event loop.
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        executor.submit(main).result()
+
+    assert now == pytest.approx(0.125)
+    assert f"Timeout waiting for task result (task ID: {task_id})" in capsys.readouterr().out
+    client.get_result.assert_called_with(task_id)
+    client.stop.assert_called_once()
+
+
+@pytest.mark.parametrize("timeout", ["0", "-1", "nan", "inf", "invalid"])
+def test_submit_rejects_invalid_timeout(timeout, monkeypatch, capsys):
+    monkeypatch.setattr(
+        "sys.argv", ["fastworker", "submit", "--task-name", "example", "--timeout", timeout]
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        main()
+
+    assert exc.value.code == 2
+    assert "timeout must be a positive, finite number" in capsys.readouterr().err
 
 
 def test_main_with_list_command():

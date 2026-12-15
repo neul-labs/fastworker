@@ -4,6 +4,8 @@ import argparse
 import asyncio
 import importlib
 import logging
+import math
+from time import monotonic
 
 from fastworker.clients.client import Client
 from fastworker.tasks.models import TaskResult, TaskStatus
@@ -83,6 +85,16 @@ def start_worker(args):
         worker.stop()
 
 
+def _positive_timeout(value: str) -> float:
+    try:
+        seconds = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("timeout must be a positive, finite number") from exc
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError("timeout must be a positive, finite number")
+    return seconds
+
+
 def submit_task(args):
     """Submit a task."""
     # Load task modules
@@ -119,22 +131,20 @@ def submit_task(args):
             print("Waiting for result...")
 
             # Poll for result (with timeout)
-            max_wait = 60  # 60 seconds max wait
-            wait_interval = 0.1
-            waited = 0.0
-
-            while waited < max_wait:
+            deadline = monotonic() + args.timeout
+            while True:
                 result = client.get_result(task_id)
                 if result and result.status != TaskStatus.PENDING:
                     return result
-                await asyncio.sleep(wait_interval)
-                waited += wait_interval
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    break
+                await asyncio.sleep(min(0.1, remaining))
 
-            # Timeout - return pending result
-            return client.get_result(task_id) or TaskResult(
+            return TaskResult(
                 task_id=task_id,
                 status=TaskStatus.FAILURE,
-                error="Timeout waiting for task result",
+                error=f"Timeout waiting for task result (task ID: {task_id})",
             )
         finally:
             client.stop()
@@ -434,6 +444,13 @@ def main():
         type=float,
         default=None,
         help="Delay execution by N seconds",
+    )
+    submit_parser.add_argument(
+        "--timeout",
+        type=_positive_timeout,
+        default=60.0,
+        metavar="SECONDS",
+        help="Maximum wait for a result in blocking mode (default: 60 seconds)",
     )
     submit_parser.set_defaults(func=submit_task)
 

@@ -2,6 +2,11 @@
 
 The `Client` class is used to submit tasks to the FastWorker control plane.
 
+For CLI submissions, `fastworker submit --task-name example --timeout 120` waits up to 120
+seconds for a result after submitting the task. The default is 60 seconds, and the value
+must be positive and finite. If the wait expires, use the printed task ID with
+`fastworker status --task-id <uuid>` to check on the task.
+
 ## Creating a Client
 
 ```python
