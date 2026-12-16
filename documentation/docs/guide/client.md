@@ -265,3 +265,14 @@ All tasks in a batch are submitted atomically — either all are queued or none.
 5. **Set Appropriate Timeouts**: Adjust timeouts based on task complexity
 6. **Monitor Control Plane**: Ensure control plane is running and healthy
 7. **Use Batch Submission**: Group independent tasks with `submit_batch()` to reduce network overhead
+
+## CLI Exit Codes
+
+The `fastworker` command exits with code 0 on success and 1 on failure, so
+scripts and CI jobs can tell the two apart:
+
+- `cancel` exits 1 when the task is not found or cannot be cancelled.
+- `status` exits 1 when the task is not found or has expired.
+- Blocking `submit` exits 1 when the task fails, is cancelled, or times out
+  waiting for its result. With `--non-blocking`, `submit` exits 0 as soon as
+  the task has been submitted.
