@@ -5,6 +5,7 @@ import asyncio
 import importlib
 import logging
 import math
+import sys
 from time import monotonic
 
 from fastworker.clients.client import Client
@@ -125,7 +126,7 @@ def submit_task(args):
             # If non-blocking mode, just return the task ID
             if args.non_blocking:
                 print(f"Task ID: {task_id}")
-                return None
+                return 0
 
             # Otherwise, wait for result (blocking mode)
             print("Waiting for result...")
@@ -151,13 +152,18 @@ def submit_task(args):
 
     result = asyncio.run(submit())
 
-    # Only print result if we were blocking
-    if not args.non_blocking and result:
+    if args.non_blocking:
+        return 0
+
+    # Blocking mode: only a successful result exits 0. FAILURE, CANCELLED
+    # and the timeout result exit 1.
+    if result:
         print(f"Task result: {result}")
         if result.status == TaskStatus.SUCCESS:
             print(f"Result: {result.result}")
-        else:
-            print(f"Error: {result.error}")
+            return 0
+        print(f"Error: {result.error}")
+    return 1
 
 
 def list_tasks(args):
@@ -579,11 +585,13 @@ def main():
 
     if not args.command:
         parser.print_help()
-        return
+        return 0
 
-    # Call the appropriate function
-    args.func(args)
+    # Call the appropriate function and propagate its exit code. Handlers
+    # that return None (worker, list, ...) count as success.
+    exit_code = args.func(args)
+    return exit_code if isinstance(exit_code, int) else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
