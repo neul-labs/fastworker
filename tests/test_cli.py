@@ -1,13 +1,19 @@
 """Test cases for FastWorker CLI."""
 
 import asyncio
+import io
+import socket
+import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
 from fastworker.cli import (
     cancel_task,
+    check_health,
     get_task_status,
     list_tasks,
     load_tasks,
@@ -15,11 +21,16 @@ from fastworker.cli import (
     start_worker,
     submit_task,
 )
+from fastworker.patterns.nng_patterns import ReqRepPattern
 from fastworker.tasks.models import TaskResult, TaskStatus
+from fastworker.tasks.serializer import TaskSerializer
 
 
 @pytest.fixture(autouse=True)
 def _keep_a_current_event_loop():
+    """asyncio.run() (used by the health command) closes its loop and leaves the
+    process without a current one; tests elsewhere in the suite call
+    asyncio.get_event_loop() and would fail after this module runs."""
     yield
     asyncio.set_event_loop(asyncio.new_event_loop())
 
@@ -223,6 +234,59 @@ def test_main_with_list_command():
         with patch("fastworker.cli.list_tasks") as mock_list:
             main()
             mock_list.assert_called_once()
+
+
+def _free_port() -> int:
+    """Pick a loopback port nothing is listening on."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def test_health_exits_one_when_nothing_is_listening():
+    """A probe against a dead address fails instead of hanging."""
+    args = SimpleNamespace(address=f"tcp://127.0.0.1:{_free_port()}", timeout=0.3, json=False)
+
+    assert check_health(args) == 1
+
+
+def test_health_exits_zero_against_a_control_plane():
+    """A probe against a live ReqRep endpoint prints one line and exits 0."""
+    address = f"tcp://127.0.0.1:{_free_port()}"
+    ready = threading.Event()
+    received = []
+
+    def serve():
+        async def reply_once():
+            responder = ReqRepPattern(address, is_server=True)
+            await responder.start()
+            ready.set()
+            try:
+                received.append(TaskSerializer.deserialize(await responder.recv()))
+                await responder.send(
+                    TaskSerializer.serialize(
+                        {"status": "ok", "role": "control-plane", "workers": 2, "queue_depth": 0}
+                    )
+                )
+                await asyncio.sleep(0.5)  # keep the reply port open until the probe returns
+            finally:
+                responder.close()
+
+        asyncio.run(reply_once())
+
+    server = threading.Thread(target=serve, daemon=True)
+    server.start()
+    assert ready.wait(5)
+
+    args = SimpleNamespace(address=address, timeout=2.0, json=False)
+    output = io.StringIO()
+    with redirect_stdout(output):
+        code = check_health(args)
+    server.join(5)
+
+    assert code == 0
+    assert received == [{"action": "health"}]
+    assert output.getvalue().strip() == f"ok {address} role=control-plane workers=2 queue_depth=0"
 
 
 def _cli_args(**overrides):

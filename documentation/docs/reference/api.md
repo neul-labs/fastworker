@@ -397,6 +397,56 @@ List available tasks.
 fastworker list --task-modules mytasks
 ```
 
+### `fastworker health`
+
+Probe a control plane or subworker over its normal NNG transport and report whether it
+answered. Useful as a container, Kubernetes or systemd liveness/readiness probe: the
+exit code is the result.
+
+```bash
+fastworker health --address tcp://127.0.0.1:5555
+fastworker health --address tcp://127.0.0.1:5555 --timeout 2 --json
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--address` | `tcp://127.0.0.1:5555` | Base address of the control plane or subworker to probe |
+| `--timeout` | `2` | Seconds to wait for an answer |
+| `--json` | - | Print the reply as JSON |
+
+| Exit code | Meaning |
+|-----------|---------|
+| `0` | The target answered |
+| `1` | The target did not answer within the timeout |
+| `2` | Invalid usage |
+
+A probe prints one line, and `--json` prints the reply it got:
+
+```
+$ fastworker health --address tcp://127.0.0.1:5555
+ok tcp://127.0.0.1:5555 role=control-plane workers=1 queue_depth=0
+
+$ fastworker health --address tcp://127.0.0.1:5555 --json
+{"status": "ok", "role": "control-plane", "workers": 1, "queue_depth": 0}
+
+$ fastworker health --address tcp://127.0.0.1:5599 --timeout 1
+health: tcp://127.0.0.1:5599 did not answer within 1.0s: Timed out
+```
+
+`workers` counts the control plane itself plus registered subworkers; a subworker
+reports `role=subworker`. As a Kubernetes `exec` probe:
+
+```yaml
+livenessProbe:
+  exec:
+    command: ["fastworker", "health", "--address", "tcp://127.0.0.1:5555", "--timeout", "2"]
+  periodSeconds: 10
+readinessProbe:
+  exec:
+    command: ["fastworker", "health", "--address", "tcp://127.0.0.1:5555", "--timeout", "2"]
+  periodSeconds: 5
+```
+
 ---
 
 ## Environment Variables
