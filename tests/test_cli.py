@@ -11,7 +11,16 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-from fastworker.cli import check_health, list_tasks, load_tasks, main, start_worker, submit_task
+from fastworker.cli import (
+    cancel_task,
+    check_health,
+    get_task_status,
+    list_tasks,
+    load_tasks,
+    main,
+    start_worker,
+    submit_task,
+)
 from fastworker.patterns.nng_patterns import ReqRepPattern
 from fastworker.tasks.models import TaskResult, TaskStatus
 from fastworker.tasks.serializer import TaskSerializer
@@ -278,3 +287,63 @@ def test_health_exits_zero_against_a_control_plane():
     assert code == 0
     assert received == [{"action": "health"}]
     assert output.getvalue().strip() == f"ok {address} role=control-plane workers=2 queue_depth=0"
+
+
+def _cli_args(**overrides):
+    args = Mock()
+    args.discovery_address = "tcp://127.0.0.1:5550"
+    args.task_id = "task-1"
+    args.task_modules = []
+    args.countdown = None
+    args.timeout = 60.0
+    for key, value in overrides.items():
+        setattr(args, key, value)
+    return args
+
+
+@patch("fastworker.cli.Client")
+def test_cancel_task_exit_codes(mock_client_class):
+    """Cancel exits 0 when cancelled and 1 when not found/terminal."""
+    mock_client = mock_client_class.return_value
+    mock_client.start = AsyncMock()
+    mock_client.cancel_task = AsyncMock(side_effect=[True, False])
+
+    assert cancel_task(_cli_args()) == 0
+    assert cancel_task(_cli_args()) == 1
+
+
+@patch("fastworker.cli.Client")
+def test_get_task_status_exit_codes(mock_client_class):
+    """Status exits 0 when found and 1 when not found/expired."""
+    found = Mock(
+        status=TaskStatus.SUCCESS, result="ok", error=None, started_at=None, completed_at=None
+    )
+    mock_client = mock_client_class.return_value
+    mock_client.start = AsyncMock()
+    mock_client.get_task_result = AsyncMock(side_effect=[found, None])
+
+    assert get_task_status(_cli_args()) == 0
+    assert get_task_status(_cli_args()) == 1
+
+
+@patch("fastworker.cli.Client")
+@patch("fastworker.cli.asyncio.run")
+def test_submit_task_exit_codes(mock_run, mock_client_class):
+    """Blocking submit exits 1 on failure and 0 on success."""
+    failed = Mock(status=TaskStatus.FAILURE, result=None, error="boom")
+    succeeded = Mock(status=TaskStatus.SUCCESS, result="ok", error=None)
+    mock_run.side_effect = [failed, succeeded]
+
+    args = _cli_args(task_name="test_task", args=[], priority="normal", non_blocking=False)
+    assert submit_task(args) == 1
+    assert submit_task(args) == 0
+
+
+def test_main_returns_handler_exit_code():
+    """main() propagates the subcommand handler's exit code."""
+    with patch("sys.argv", ["fastworker", "cancel", "--task-id", "task-1"]):
+        with patch("fastworker.cli.cancel_task", return_value=1):
+            assert main() == 1
+    with patch("sys.argv", ["fastworker", "status", "--task-id", "task-1"]):
+        with patch("fastworker.cli.get_task_status", return_value=0):
+            assert main() == 0
