@@ -8,27 +8,29 @@ Thank you for your interest in contributing to FastWorker!
    ```bash
    git clone https://github.com/dipankar/fastworker.git
    cd fastworker
-   uv sync
+   uv sync --group dev
    ```
 
 2. **Verify Installation**
    ```bash
-   uv run pytest
+   uv run pytest --ignore=tests/integration_test.py -v
    uv run fastworker --help
    ```
 
 ## Development Workflow
 
 ### Code Style
-- Use `uv run black .` for formatting
-- Use `uv run flake8` for linting
+- Use `uv run ruff format .` for formatting
+- Use `uv run ruff check fastworker tests` for linting (the same commands CI runs)
+- Run `pre-commit install` once after cloning so the hooks in `.pre-commit-config.yaml` (ruff check and ruff format check) run before each commit
 - Follow existing code patterns and conventions
 - Add type hints where appropriate
 
 ### Testing
 - Write tests for all new features and bug fixes
 - Place tests in the `tests/` directory
-- Ensure all tests pass: `uv run pytest`
+- Ensure all tests pass with the command CI runs: `uv run pytest --ignore=tests/integration_test.py -v`
+- `tests/integration_test.py` is ignored because it needs running workers
 - Aim for good test coverage of new code
 
 ### Dependency audit
