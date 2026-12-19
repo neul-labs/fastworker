@@ -13,7 +13,7 @@ Thank you for your interest in contributing to FastWorker!
 
 2. **Verify Installation**
    ```bash
-   uv run pytest --ignore=tests/test_discovery.py --ignore=tests/integration_test.py -v
+   uv run pytest --ignore=tests/integration_test.py -v
    uv run fastworker --help
    ```
 
@@ -29,8 +29,8 @@ Thank you for your interest in contributing to FastWorker!
 ### Testing
 - Write tests for all new features and bug fixes
 - Place tests in the `tests/` directory
-- Ensure all tests pass with the command CI runs: `uv run pytest --ignore=tests/test_discovery.py --ignore=tests/integration_test.py -v`
-- The two ignored files: `tests/integration_test.py` needs running workers, and `tests/test_discovery.py` is currently excluded in CI too (see issue #5)
+- Ensure all tests pass with the command CI runs: `uv run pytest --ignore=tests/integration_test.py -v`
+- `tests/integration_test.py` is ignored because it needs running workers
 - Aim for good test coverage of new code
 
 ### Dependency audit
