@@ -38,11 +38,15 @@ async def test_service_discovery_start():
     """Test service discovery start."""
     discovery = ServiceDiscovery(discovery_address="tcp://127.0.0.1:5550")
 
-    # Mock the bus pattern start
-    with patch.object(discovery.bus_pattern, "start", new_callable=AsyncMock):
+    with patch.object(discovery.bus_pattern, "start", new_callable=AsyncMock) as start:
         await discovery.start()
 
-    assert discovery.running is True
+    try:
+        start.assert_awaited_once_with()
+        assert discovery.running is True
+    finally:
+        # Stop before the scheduled listener tries to receive on the mocked bus.
+        discovery.stop()
 
 
 @pytest.mark.asyncio

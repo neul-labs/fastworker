@@ -41,7 +41,7 @@ jobs:
         run: uv run ruff check fastworker tests
 
       - name: Run tests
-        run: uv run pytest --ignore=tests/test_discovery.py --ignore=tests/integration_test.py -v
+        run: uv run pytest --ignore=tests/integration_test.py -v
 
   pip-audit:
     runs-on: ubuntu-latest
