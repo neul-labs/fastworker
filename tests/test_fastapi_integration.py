@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from fastworker.integration.fastapi import FastWorker
@@ -50,6 +50,11 @@ def test_fastworker_preserves_existing_lifespan():
         events.append("exit")
 
     app = FastAPI(lifespan=existing_lifespan)
+
+    @app.get("/state")
+    def read_state(request: Request):
+        return {"custom": request.state.custom}
+
     with patch("fastworker.integration.fastapi.Client") as mock_client_cls:
         mock_client = MagicMock()
         mock_client.start = AsyncMock()
@@ -58,9 +63,12 @@ def test_fastworker_preserves_existing_lifespan():
 
         FastWorker(app)
 
-        with TestClient(app):
+        with TestClient(app) as client:
             assert events == ["enter"]
             mock_client.start.assert_awaited_once()
+            res = client.get("/state")
+            assert res.status_code == 200
+            assert res.json() == {"custom": True}
         assert events == ["enter", "exit"]
         mock_client.stop.assert_called_once()
 
@@ -91,7 +99,7 @@ async def test_fastworker_submit_task_delegates_to_client():
     app = FastAPI()
     with patch("fastworker.integration.fastapi.Client") as mock_client_cls:
         mock_client = MagicMock()
-        expected = TaskResult(task_id="task-1", status=TaskStatus.COMPLETED, result=42)
+        expected = TaskResult(task_id="task-1", status=TaskStatus.SUCCESS, result=42)
         mock_client.submit_task = AsyncMock(return_value=expected)
         mock_client_cls.return_value = mock_client
 
@@ -115,11 +123,11 @@ async def test_fastworker_cancel_and_result_helpers():
     app = FastAPI()
     with patch("fastworker.integration.fastapi.Client") as mock_client_cls:
         mock_client = MagicMock()
-        task_res = TaskResult(task_id="t1", status=TaskStatus.COMPLETED, result="ok")
+        task_res = TaskResult(task_id="t1", status=TaskStatus.SUCCESS, result="ok")
         mock_client.cancel_task = AsyncMock(return_value=True)
         mock_client.get_task_result = AsyncMock(return_value=task_res)
         mock_client.get_result = AsyncMock(return_value="ok")
-        mock_client.get_status = AsyncMock(return_value=TaskStatus.COMPLETED)
+        mock_client.get_status = AsyncMock(return_value=TaskStatus.SUCCESS)
         mock_client_cls.return_value = mock_client
 
         fw = FastWorker(app)
@@ -133,5 +141,5 @@ async def test_fastworker_cancel_and_result_helpers():
         assert await fw.get_result("t1", timeout=5.0) == "ok"
         mock_client.get_result.assert_awaited_once_with("t1", timeout=5.0)
 
-        assert await fw.get_status("t1") == TaskStatus.COMPLETED
+        assert await fw.get_status("t1") == TaskStatus.SUCCESS
         mock_client.get_status.assert_awaited_once_with("t1")
