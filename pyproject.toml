@@ -41,6 +41,8 @@ fastworker = "fastworker.cli:main"
 
 [dependency-groups]
 dev = [
+    "fastapi>=0.100.0",
+    "httpx>=0.24.0",
     "pytest>=8.0.0",
     "pytest-asyncio>=1.1.0",
     "pytest-cov>=5.0.0",
