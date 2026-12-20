@@ -114,7 +114,6 @@ async def test_fastworker_submit_task_delegates_to_client():
             priority=TaskPriority.NORMAL,
             eta=None,
             countdown=None,
-            timeout=None,
         )
 
 
@@ -138,8 +137,8 @@ async def test_fastworker_cancel_and_result_helpers():
         assert await fw.get_task_result("t1") == task_res
         mock_client.get_task_result.assert_awaited_once_with("t1")
 
-        assert await fw.get_result("t1", timeout=5.0) == "ok"
-        mock_client.get_result.assert_awaited_once_with("t1", timeout=5.0)
+        assert await fw.get_result("t1") == "ok"
+        mock_client.get_result.assert_awaited_once_with("t1")
 
         assert await fw.get_status("t1") == TaskStatus.SUCCESS
         mock_client.get_status.assert_awaited_once_with("t1")
