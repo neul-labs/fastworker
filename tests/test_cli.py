@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import math
 import socket
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -14,10 +15,14 @@ import pytest
 from fastworker.cli import (
     cancel_task,
     check_health,
+    convert_arg_type,
+    convert_args,
     get_task_status,
     list_tasks,
     load_tasks,
     main,
+    start_control_plane,
+    start_subworker,
     start_worker,
     submit_task,
 )
@@ -347,3 +352,197 @@ def test_main_returns_handler_exit_code():
     with patch("sys.argv", ["fastworker", "status", "--task-id", "task-1"]):
         with patch("fastworker.cli.get_task_status", return_value=0):
             assert main() == 0
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected", "expected_type"),
+    [
+        ("true", True, bool),
+        ("True", True, bool),
+        ("FALSE", False, bool),
+        ("0", 0, int),
+        ("42", 42, int),
+        ("-5", -5, int),
+        ("3.14", 3.14, float),
+        ("-2.5", -2.5, float),
+        ("1e3", 1000.0, float),
+        ("-1.5e-2", -0.015, float),
+        ("inf", math.inf, float),
+        ("hello", "hello", str),
+        ("12a", "12a", str),
+        ("", "", str),
+    ],
+)
+def test_convert_arg_type(raw, expected, expected_type):
+    """--args strings become bool/int/float where they parse as one."""
+    result = convert_arg_type(raw)
+    assert result == expected
+    # bool is a subclass of int, so check the exact type: "0" must not
+    # come back as False and "true" must not come back as 1.
+    assert type(result) is expected_type
+
+
+def test_convert_arg_type_nan():
+    """ "nan" parses as a float NaN rather than staying a string."""
+    result = convert_arg_type("nan")
+    assert type(result) is float
+    assert math.isnan(result)
+
+
+def test_convert_args_converts_each_argument():
+    assert convert_args(["5", "true", "2.5", "name"]) == (5, True, 2.5, "name")
+    assert convert_args([]) == ()
+
+
+def _control_plane_args(**overrides):
+    args = SimpleNamespace(
+        worker_id="cp-1",
+        base_address="tcp://127.0.0.1:5555",
+        discovery_address="tcp://127.0.0.1:5550",
+        subworker_port=5560,
+        result_cache_size=500,
+        result_cache_ttl=120,
+        result_store="results.db",
+        task_modules=["mytasks"],
+        no_gui=True,
+        gui_host="127.0.0.1",
+        gui_port=9090,
+        concurrency=4,
+    )
+    for key, value in overrides.items():
+        setattr(args, key, value)
+    return args
+
+
+@patch("fastworker.cli.ControlPlaneWorker")
+@patch("fastworker.cli.asyncio.run")
+def test_start_control_plane_passes_flags(mock_run, mock_cp_class):
+    """CLI flags reach ControlPlaneWorker and the worker is started."""
+    mock_cp = mock_cp_class.return_value
+    mock_cp.worker_id = "cp-1"
+
+    with patch("fastworker.cli.load_tasks") as mock_load:
+        start_control_plane(_control_plane_args())
+
+    mock_load.assert_called_once_with(["mytasks"])
+    mock_cp_class.assert_called_once_with(
+        worker_id="cp-1",
+        base_address="tcp://127.0.0.1:5555",
+        discovery_address="tcp://127.0.0.1:5550",
+        subworker_management_port=5560,
+        result_cache_max_size=500,
+        result_cache_ttl_seconds=120,
+        result_store_path="results.db",
+        gui_enabled=False,
+        gui_host="127.0.0.1",
+        gui_port=9090,
+        concurrency=4,
+    )
+    mock_run.assert_called_once_with(mock_cp.start())
+
+
+@patch("fastworker.cli.ControlPlaneWorker")
+@patch("fastworker.cli.asyncio.run")
+def test_start_control_plane_defaults(mock_run, mock_cp_class):
+    """No --worker-id defaults to control-plane and the GUI stays on."""
+    mock_cp = mock_cp_class.return_value
+    mock_cp.worker_id = "control-plane"
+    args = _control_plane_args(worker_id=None, no_gui=False, result_store=None, task_modules=[])
+
+    with patch("fastworker.cli.load_tasks") as mock_load:
+        start_control_plane(args)
+
+    mock_load.assert_not_called()
+    kwargs = mock_cp_class.call_args.kwargs
+    assert kwargs["worker_id"] == "control-plane"
+    assert kwargs["gui_enabled"] is True
+    assert kwargs["result_store_path"] is None
+    mock_run.assert_called_once_with(mock_cp.start())
+
+
+@patch("fastworker.cli.ControlPlaneWorker")
+@patch("fastworker.cli.asyncio.run")
+def test_start_control_plane_ctrl_c_stops_worker(mock_run, mock_cp_class):
+    mock_cp = mock_cp_class.return_value
+    mock_cp.worker_id = "cp-1"
+    mock_run.side_effect = KeyboardInterrupt
+
+    with patch("fastworker.cli.load_tasks"):
+        start_control_plane(_control_plane_args())
+
+    mock_cp.stop.assert_called_once_with()
+
+
+def _subworker_args(**overrides):
+    args = SimpleNamespace(
+        worker_id="sub-1",
+        control_plane_address="tcp://127.0.0.1:5555",
+        base_address="tcp://127.0.0.1:5556",
+        discovery_address="tcp://127.0.0.1:5550",
+        task_modules=["mytasks"],
+        concurrency=3,
+    )
+    for key, value in overrides.items():
+        setattr(args, key, value)
+    return args
+
+
+@patch("fastworker.cli.SubWorker")
+@patch("fastworker.cli.asyncio.run")
+def test_start_subworker_passes_flags(mock_run, mock_subworker_class):
+    """CLI flags reach SubWorker and the subworker is started."""
+    mock_subworker = mock_subworker_class.return_value
+
+    with patch("fastworker.cli.load_tasks") as mock_load:
+        start_subworker(_subworker_args())
+
+    mock_load.assert_called_once_with(["mytasks"])
+    mock_subworker_class.assert_called_once_with(
+        worker_id="sub-1",
+        control_plane_address="tcp://127.0.0.1:5555",
+        base_address="tcp://127.0.0.1:5556",
+        discovery_address="tcp://127.0.0.1:5550",
+        concurrency=3,
+    )
+    mock_run.assert_called_once_with(mock_subworker.start())
+
+
+@patch("fastworker.cli.SubWorker")
+@patch("fastworker.cli.asyncio.run")
+def test_start_subworker_ctrl_c_stops_worker(mock_run, mock_subworker_class):
+    mock_subworker = mock_subworker_class.return_value
+    mock_run.side_effect = KeyboardInterrupt
+
+    with patch("fastworker.cli.load_tasks"):
+        start_subworker(_subworker_args())
+
+    mock_subworker.stop.assert_called_once_with()
+
+
+@patch("fastworker.cli.Client")
+def test_cancel_task_exception_exits_one(mock_client_class, capsys):
+    """Cancel exits 1 and reports the error when the client raises."""
+    mock_client = mock_client_class.return_value
+    mock_client.start = AsyncMock()
+    mock_client.cancel_task = AsyncMock(side_effect=RuntimeError("connection refused"))
+
+    assert cancel_task(_cli_args()) == 1
+    assert "Error cancelling task: connection refused" in capsys.readouterr().out
+    mock_client.stop.assert_called_once_with()
+
+
+@patch("fastworker.cli.Client")
+def test_get_task_status_exception_propagates(mock_client_class):
+    """Status has no except branch, so client errors propagate.
+
+    This pins the current behaviour (unlike cancel, which exits 1);
+    the client is still stopped either way.
+    """
+    mock_client = mock_client_class.return_value
+    mock_client.start = AsyncMock()
+    mock_client.get_task_result = AsyncMock(side_effect=RuntimeError("connection refused"))
+
+    with pytest.raises(RuntimeError, match="connection refused"):
+        get_task_status(_cli_args())
+
+    mock_client.stop.assert_called_once_with()
