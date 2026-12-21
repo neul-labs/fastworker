@@ -2,7 +2,7 @@
 
 ## Reporting a Vulnerability
 
-Please report security vulnerabilities to **me@dipankar.name**. Expect an initial response within 48 hours.
+If you believe you've found a security vulnerability, please report it privately through GitHub: **[Report a vulnerability](https://github.com/neul-labs/fastworker/security/advisories/new)** (Security tab → "Report a vulnerability"). Please don't open a public issue. Expect an initial response within 48 hours.
 
 ## Serialization Safety
 

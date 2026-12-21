@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Optional SQLite result store for the control plane, so results survive a restart ([#43](https://github.com/neul-labs/fastworker/pull/43)).
+- `fastworker health` for liveness probes ([#24](https://github.com/neul-labs/fastworker/pull/24)).
+- A timeout option for blocking task submission ([#18](https://github.com/neul-labs/fastworker/pull/18)).
+
+### Fixed
+- CLI commands return the handler's exit code, so failures exit non-zero ([#16](https://github.com/neul-labs/fastworker/pull/16)).
+
+### Changed
+- The README warns against PICKLE serialization with untrusted input ([#42](https://github.com/neul-labs/fastworker/pull/42)).
+- CI audits dependencies for vulnerabilities and licences ([#23](https://github.com/neul-labs/fastworker/pull/23)), and runs the discovery and FastAPI integration tests ([#32](https://github.com/neul-labs/fastworker/pull/32), [#35](https://github.com/neul-labs/fastworker/pull/35)).
+
 ## [0.3.0] - 2026-05-14
 
 ### Added
@@ -65,3 +79,7 @@
 - Priority-based task processing
 - Result caching with LRU eviction
 - Optional OpenTelemetry integration
+
+[Unreleased]: https://github.com/neul-labs/fastworker/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/neul-labs/fastworker/releases/tag/v0.3.0
+[0.1.1]: https://github.com/neul-labs/fastworker/releases/tag/0.1.1
