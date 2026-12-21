@@ -275,6 +275,7 @@ def start_control_plane(args):
         subworker_management_port=args.subworker_port,
         result_cache_max_size=args.result_cache_size,
         result_cache_ttl_seconds=args.result_cache_ttl,
+        result_store_path=getattr(args, "result_store", None),
         gui_enabled=not args.no_gui,
         gui_host=args.gui_host,
         gui_port=args.gui_port,
@@ -547,6 +548,16 @@ def main():
         type=int,
         default=3600,
         help="Result cache TTL in seconds (default: 3600 = 1 hour)",
+    )
+    control_plane_parser.add_argument(
+        "--result-store",
+        default=None,
+        metavar="PATH",
+        help=(
+            "SQLite file that keeps task results across restarts "
+            "(default: none, results are in memory only and lost on restart; "
+            "env: FASTWORKER_RESULT_STORE)"
+        ),
     )
     control_plane_parser.add_argument("--task-modules", nargs="*", help="Task modules to load")
     # GUI options

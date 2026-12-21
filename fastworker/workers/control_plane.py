@@ -16,6 +16,7 @@ from fastworker.tasks.models import (
     TaskResult,
     TaskStatus,
 )
+from fastworker.tasks.result_store import SQLiteResultStore
 from fastworker.tasks.serializer import SerializationFormat, TaskSerializer
 from fastworker.utils.event_bus import EventBus
 from fastworker.workers.state import WorkerState
@@ -38,6 +39,8 @@ class ControlPlaneWorker(Worker):
     - FASTWORKER_SUBWORKER_PORT: Subworker management port (default: 5560)
     - FASTWORKER_RESULT_CACHE_SIZE: Maximum cached results (default: 10000)
     - FASTWORKER_RESULT_CACHE_TTL: Cache TTL in seconds (default: 3600)
+    - FASTWORKER_RESULT_STORE: Path to a SQLite file that keeps results across
+      restarts (default: unset, results are in memory only and lost on restart)
     - FASTWORKER_GUI_ENABLED: Enable management GUI (default: true)
     - FASTWORKER_GUI_HOST: GUI server host (default: 127.0.0.1)
     - FASTWORKER_GUI_PORT: GUI server port (default: 8080)
@@ -54,6 +57,7 @@ class ControlPlaneWorker(Worker):
         subworker_management_port: Optional[int] = None,
         result_cache_max_size: Optional[int] = None,
         result_cache_ttl_seconds: Optional[int] = None,
+        result_store_path: Optional[str] = None,
         gui_enabled: Optional[bool] = None,
         gui_host: Optional[str] = None,
         gui_port: Optional[int] = None,
@@ -167,6 +171,25 @@ class ControlPlaneWorker(Worker):
         self.result_cache: OrderedDict[str, Dict] = OrderedDict()
         # task_id -> {result: TaskResult, stored_at: datetime, last_accessed: datetime}
 
+        # Optional persistent result store (SQLite). Off by default: without it,
+        # results live only in memory and are lost when the control plane restarts.
+        result_store_path = result_store_path or os.getenv("FASTWORKER_RESULT_STORE") or None
+        self.result_store_path = result_store_path
+        self.result_store: Optional[SQLiteResultStore] = None
+        if result_store_path:
+            self.result_store = SQLiteResultStore(result_store_path)
+            for stored_result, stored_at in self.result_store.load(
+                self.result_cache_ttl_seconds, self.result_cache_max_size
+            ):
+                self.result_cache[stored_result.task_id] = {
+                    "result": stored_result,
+                    "stored_at": stored_at,
+                    "last_accessed": stored_at,
+                }
+            logger.info(
+                f"Result store {result_store_path}: loaded {len(self.result_cache)} results"
+            )
+
         # Result query endpoint (for clients to query task results)
         result_query_port = base_port + 4  # Use port 5559
         self.result_query_server = ReqRepPattern(
@@ -262,7 +285,8 @@ class ControlPlaneWorker(Worker):
         logger.info(f"Subworker management port: {self.subworker_management_port}")
         logger.info(
             f"Result cache: max_size={self.result_cache_max_size}, "
-            f"ttl={self.result_cache_ttl_seconds}s"
+            f"ttl={self.result_cache_ttl_seconds}s, "
+            f"store={self.result_store_path or 'memory only (lost on restart)'}"
         )
 
         # Schedule periodic tasks before starting processing loops
@@ -943,10 +967,12 @@ class ControlPlaneWorker(Worker):
             del self.result_cache[task_id]
 
         # Check if we need to evict (LRU - remove oldest accessed)
-        while len(self.result_cache) >= self.result_cache_max_size:
+        evicted = []
+        while self.result_cache and len(self.result_cache) >= self.result_cache_max_size:
             # Remove least recently accessed (first item in OrderedDict)
             oldest_task_id = next(iter(self.result_cache))
             del self.result_cache[oldest_task_id]
+            evicted.append(oldest_task_id)
             logger.debug(f"Evicted result for task {oldest_task_id} due to cache size limit")
 
         # Store new result
@@ -955,6 +981,12 @@ class ControlPlaneWorker(Worker):
             "stored_at": now,
             "last_accessed": now,
         }
+        if self.result_store is not None:
+            try:
+                self.result_store.delete(evicted)
+                self.result_store.save(result, now)
+            except Exception as e:
+                logger.error(f"Failed to persist result for task {task_id}: {e}")
         logger.debug(
             f"Stored result for task {task_id} in cache (cache size: {len(self.result_cache)})"
         )
@@ -971,6 +1003,7 @@ class ControlPlaneWorker(Worker):
         if age > self.result_cache_ttl_seconds:
             # Expired - remove it
             del self.result_cache[task_id]
+            self._delete_stored_results([task_id])
             logger.debug(f"Result for task {task_id} expired (age: {age}s)")
             return None
 
@@ -980,6 +1013,15 @@ class ControlPlaneWorker(Worker):
         self.result_cache.move_to_end(task_id)
 
         return cache_entry["result"]
+
+    def _delete_stored_results(self, task_ids):
+        """Remove results from the persistent store, if one is configured."""
+        if self.result_store is None or not task_ids:
+            return
+        try:
+            self.result_store.delete(list(task_ids))
+        except Exception as e:
+            logger.error(f"Failed to delete results from the result store: {e}")
 
     async def _cleanup_result_cache(self):
         """Periodically clean up expired results from cache."""
@@ -998,6 +1040,7 @@ class ControlPlaneWorker(Worker):
                 # Remove expired entries
                 for task_id in expired_tasks:
                     del self.result_cache[task_id]
+                self._delete_stored_results(expired_tasks)
 
                 if expired_tasks:
                     logger.info(f"Cleaned up {len(expired_tasks)} expired results from cache")
@@ -1019,6 +1062,9 @@ class ControlPlaneWorker(Worker):
             self.subworker_registry.close()
         if hasattr(self, "result_query_server"):
             self.result_query_server.close()
+        if getattr(self, "result_store", None) is not None:
+            self.result_store.close()
+            self.result_store = None
 
         self._close_sockets()
 

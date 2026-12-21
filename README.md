@@ -86,7 +86,7 @@ fastworker control-plane --task-modules mytasks
 - **Built-in Dashboard** — Real-time web UI with dark mode. Workers, queues, task history. No extra setup.
 - **Automatic Worker Discovery** — Workers and clients find each other on the network. Zero config.
 - **Priority Queues** — CRITICAL, HIGH, NORMAL, LOW. Tasks routed by urgency.
-- **Result Caching** — LRU cache with configurable TTL and size limits.
+- **Result Caching** — LRU cache with configurable TTL and size limits. In memory by default, so results are **lost when the control plane restarts**; add `--result-store results.db` to keep them in a SQLite file ([details](#results-and-restarts)).
 - **Task Callbacks** — Real-time notifications when tasks complete.
 - **OpenTelemetry** — Optional distributed tracing and metrics.
 
@@ -282,6 +282,23 @@ In blocking mode, `submit --timeout SECONDS` waits up to the given number of sec
 (default: 60). Use a positive, finite number. If the wait expires, the task can still run and
 you can use its ID with `fastworker status --task-id <uuid>`.
 
+## Results and Restarts
+
+By default the control plane keeps task results only in memory. If it stops, crashes or restarts,
+every stored result is gone and `get_task_result` / `fastworker status` return nothing for earlier tasks.
+
+To keep results across restarts, point the control plane at a SQLite file (stdlib `sqlite3`, no extra
+dependency):
+
+```bash
+fastworker control-plane --task-modules mytasks --result-store results.db
+# or: FASTWORKER_RESULT_STORE=results.db
+```
+
+The store mirrors the result cache: the same TTL and size limit apply, and unexpired results are loaded
+back on startup. Results are stored as JSON; a result that cannot be encoded as JSON stays in memory only.
+Queued and running tasks are still held in memory and are not recovered after a restart.
+
 ## Dashboard
 
 Start the control plane and open http://127.0.0.1:8080.
@@ -305,7 +322,7 @@ Clear extension points for custom behavior:
 - **Task Hooks** — `@task(before=..., after=...)` for per-task middleware
 - **Event Bus** — Subscribe to `task.success`, `task.failure`, `worker.inactive` events
 - **Custom Serializers** — Implement your own serialization format
-- **Result Backends** — Redis, S3, PostgreSQL persistence
+- **Result Persistence** — built-in SQLite store (`--result-store`); Redis, S3 or PostgreSQL are not built in
 
 [Extending FastWorker &rarr;](documentation/docs/advanced/extending.md)
 

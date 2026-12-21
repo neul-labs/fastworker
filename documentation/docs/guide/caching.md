@@ -181,11 +181,25 @@ if result is None:
 
 ## Limitations
 
-- **In-Memory Only**: Results lost if control plane restarts
+- **In-Memory by Default**: Results are lost if the control plane restarts, unless you enable the SQLite result store (below)
 - **Size Limited**: Large results consume more memory
 - **TTL Limited**: Results expire after configured time
 
-For persistent storage, implement your own database integration:
+### Keeping Results Across Restarts (SQLite)
+
+```bash
+fastworker control-plane --task-modules mytasks --result-store /var/lib/fastworker/results.db
+# or
+export FASTWORKER_RESULT_STORE=/var/lib/fastworker/results.db
+```
+
+Every result written to the cache is also written to the SQLite file, and unexpired results are
+loaded back when the control plane starts. The store follows the cache: results evicted by the size
+limit or expired by the TTL are deleted from the file too. Results are stored as JSON, never pickled;
+a result that cannot be encoded as JSON stays in memory only and a warning is logged. Queued and
+running tasks are not persisted.
+
+For other storage, implement your own database integration:
 
 ```python
 @task

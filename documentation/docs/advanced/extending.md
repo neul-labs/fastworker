@@ -11,7 +11,7 @@ FastWorker is designed with clear extension points. You can customize serializat
 | Custom Serializer | Implement `TaskSerializer` protocol | Avro, MessagePack, custom binary formats |
 | Event Bus Listener | `event_bus.subscribe("task.*", handler)` | Slack notifications, audit trails, webhooks |
 | Custom NNG Pattern | Subclass `NNGPattern` | Custom protocol adapters |
-| Result Backend | Implement `ResultBackend` protocol | Redis, S3, PostgreSQL result persistence |
+| Result Persistence | Built-in SQLite store (`--result-store`), or your own code in a task or event handler | Keep results across restarts |
 | Worker Hooks | `Worker.on_task_start / on_task_end` | Custom instrumentation, resource tracking |
 
 ## Task Hooks
@@ -80,7 +80,10 @@ class MessagePackSerializer:
 
 ## Custom Result Backend
 
-Persist task results beyond the in-memory cache:
+FastWorker has a built-in SQLite result store (`--result-store PATH`, see
+[Result Caching](../guide/caching.md)). There is no pluggable backend interface that the control plane
+calls; for Redis, S3 or PostgreSQL, write results yourself, for example from a task or a
+`task.success` event handler, using a helper like this:
 
 ```python
 import redis.asyncio as redis

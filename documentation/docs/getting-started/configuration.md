@@ -31,6 +31,7 @@ export FASTWORKER_RETRIES="5"
 | `FASTWORKER_SUBWORKER_PORT` | Port for subworker management | `5560` |
 | `FASTWORKER_RESULT_CACHE_SIZE` | Maximum number of cached results | `10000` |
 | `FASTWORKER_RESULT_CACHE_TTL` | Cache TTL in seconds | `3600` (1 hour) |
+| `FASTWORKER_RESULT_STORE` | SQLite file that keeps results across restarts (`--result-store`) | unset (in memory, lost on restart) |
 | `FASTWORKER_WORKER_CONCURRENCY` | Max concurrent task executions | `1` |
 
 ### GUI Configuration
