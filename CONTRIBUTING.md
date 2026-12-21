@@ -100,6 +100,12 @@ If you'd like ongoing guidance while you contribute, see the [Open Source Mentor
 - Help others learn and improve
 - Maintain a welcoming environment
 
+## Releasing
+
+1. Move the `[Unreleased]` entries in `CHANGELOG.md` into a new `## [X.Y.Z] - YYYY-MM-DD` section and update the links at the bottom.
+2. Tag `vX.Y.Z` and push the tag (`git tag vX.Y.Z && git push origin vX.Y.Z`). The release workflow creates a **draft** GitHub Release with that section as its notes; it fails if the section is missing.
+3. Check the draft on the Releases page and click **Publish release**. Publishing starts the PyPI workflow.
+
 ## Questions?
 
 Feel free to open an issue for questions about:
