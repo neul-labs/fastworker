@@ -17,6 +17,14 @@ Background tasks in Python with zero infrastructure — a brokerless Celery/Redi
 pip install fastworker
 ```
 
+> [!WARNING]
+> **Never use PICKLE serialization with untrusted input.** JSON is the default and is the safe choice.
+> Setting `FASTWORKER_SERIALIZATION_FORMAT=PICKLE` makes the control plane, subworkers and clients
+> unpickle whatever arrives on their sockets. The sockets have no authentication or TLS, so anyone who
+> can reach the ports, or who can influence a task payload, can run arbitrary code on your machines.
+> Only use PICKLE when every peer and every payload is trusted, and keep the sockets on `127.0.0.1`
+> or behind a firewall or VPN. See [SECURITY.md](SECURITY.md).
+
 ## Why FastWorker?
 
 | | FastWorker | Celery + Redis | RabbitMQ | AWS SQS |
