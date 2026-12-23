@@ -291,13 +291,17 @@ class Worker:
                 # Check cancellation before execution
                 cancel_event = getattr(task, "_cancel_event", None)
                 if cancel_event and cancel_event.is_set():
-                    return TaskResult(
+                    task_result = TaskResult(
                         task_id=task.id,
                         status=TaskStatus.CANCELLED,
                         error="Task cancelled before execution",
                         started_at=task.started_at,
                         completed_at=datetime.now(),
+                        callback=task.callback,
                     )
+                    if task.callback:
+                        await self._send_callback(task_result)
+                    return task_result
 
                 # Run before hook
                 if task_info.before:
@@ -326,13 +330,17 @@ class Worker:
 
                 # Check cancellation after execution
                 if cancel_event and cancel_event.is_set():
-                    return TaskResult(
+                    task_result = TaskResult(
                         task_id=task.id,
                         status=TaskStatus.CANCELLED,
                         error="Task cancelled after execution",
                         started_at=task.started_at,
                         completed_at=datetime.now(),
+                        callback=task.callback,
                     )
+                    if task.callback:
+                        await self._send_callback(task_result)
+                    return task_result
 
                 completed_at = datetime.now()
                 duration_ms = (completed_at - task.started_at).total_seconds() * 1000
@@ -378,6 +386,10 @@ class Worker:
                     priority=task.priority.value,
                     worker_id=self.worker_id,
                 )
+
+                if task.callback:
+                    await self._send_callback(task_result)
+
                 return task_result
 
             except Exception as e:
