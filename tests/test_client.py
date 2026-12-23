@@ -1,5 +1,6 @@
 """Test cases for FastWorker Client."""
 
+import asyncio
 from unittest.mock import patch
 
 import pytest
@@ -100,3 +101,39 @@ async def test_custom_client_settings():
     assert client.discovery_address == "tcp://127.0.0.1:6000"
     assert client.timeout == 60
     assert client.retries == 5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stuck_in", ["send", "recv"])
+@pytest.mark.parametrize(
+    ("method", "expected"), [("cancel_task", False), ("get_task_result", None)]
+)
+async def test_control_plane_that_does_not_answer(monkeypatch, method, expected, stuck_in):
+    """send() waits while nothing is listening, recv() while there is no reply."""
+    closed = []
+
+    class SilentPattern:
+        def __init__(self, address, is_server=False):
+            pass
+
+        async def start(self):
+            pass
+
+        async def send(self, data):
+            if stuck_in == "send":
+                await asyncio.Event().wait()
+
+        async def recv(self):
+            await asyncio.Event().wait()
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr("fastworker.clients.client.ReqRepPattern", SilentPattern)
+    client = Client(timeout=0.1)
+    client.workers.add(("worker1", "tcp://127.0.0.1:5555"))
+
+    result = await asyncio.wait_for(getattr(client, method)("task-1"), timeout=1)
+
+    assert result is expected
+    assert closed == [True]
