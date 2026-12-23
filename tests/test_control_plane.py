@@ -1,5 +1,6 @@
 """Test cases for FastWorker ControlPlaneWorker."""
 
+import asyncio
 from collections import OrderedDict
 from datetime import datetime
 
@@ -436,3 +437,28 @@ def test_result_cache_double_store(control_plane):
     # Should return the second result
     cached = control_plane._get_result(task_id)
     assert cached.result["value"] == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("place", ["queued", "scheduled", "active"])
+async def test_cancel_stores_result_and_emits_event(control_plane, place):
+    """A cancelled task has a CANCELLED result, and subscribers are told."""
+    task = Task(name="test_task")
+    if place == "queued":
+        control_plane.task_queue[TaskPriority.NORMAL].append(task)
+    elif place == "scheduled":
+        control_plane._scheduled_heap.append((datetime.now(), task.id, task, None))
+    else:
+        control_plane.active_tasks[task.id] = task
+        control_plane._cancel_events[task.id] = asyncio.Event()
+
+    events = control_plane.event_bus.subscribe()
+    next_event = asyncio.create_task(anext(events))
+    await asyncio.sleep(0)  # let the subscription start
+
+    assert await control_plane._handle_cancel(task.id) is True
+
+    event = await asyncio.wait_for(next_event, timeout=1)
+    assert event["name"] == "task.cancelled"
+    assert event["data"]["task_id"] == task.id
+    assert control_plane._get_result(task.id).status == TaskStatus.CANCELLED
