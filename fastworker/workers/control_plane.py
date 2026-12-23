@@ -720,8 +720,9 @@ class ControlPlaneWorker(Worker):
         times_run = meta["times_run"]
 
         try:
-            task._cancel_event = self._cancel_events.get(task.id)
-            self._cancel_events[task.id] = asyncio.Event()
+            cancel_event = asyncio.Event()
+            self._cancel_events[task.id] = cancel_event
+            task._cancel_event = cancel_event
             self.active_tasks[task.id] = task
 
             await self.event_bus.emit(
