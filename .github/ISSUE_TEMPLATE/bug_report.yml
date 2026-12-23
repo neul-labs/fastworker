@@ -1,0 +1,54 @@
+name: Bug report
+description: Something does not work as documented
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please search [open issues](https://github.com/neul-labs/fastworker/issues) first.
+        Security problems go to [private vulnerability reporting](https://github.com/neul-labs/fastworker/security/advisories/new), not here.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Client (delay, submit_task, results)
+        - Control plane
+        - Subworker / worker
+        - CLI
+        - Management GUI
+        - FastAPI integration
+        - Periodic / cron tasks
+        - Telemetry
+        - Docs
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Include the full error or traceback.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: The smallest script or command that shows the problem.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: fastworker version (`pip show fastworker`), Python version, OS, and pynng version
+    validations:
+      required: true

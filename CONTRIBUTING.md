@@ -2,11 +2,19 @@
 
 Thank you for your interest in contributing to FastWorker!
 
+## Claiming an issue
+
+1. Pick an open issue labelled [`good first issue`](https://github.com/neul-labs/fastworker/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) or [`help wanted`](https://github.com/neul-labs/fastworker/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22). Each one has a **Where**, a **What to do** and a **Done when** section.
+2. Comment **"I'd like to take this"** on the issue. If nobody else has claimed it, it is yours; no need to wait for a reply.
+3. If there is no pull request or update from you within **7 days**, the issue is released and someone else may take it. Comment again if you need more time.
+4. One issue per pull request. Link it with `Fixes #N`, meet every "Done when" item, and run the same checks CI runs. Small, focused pull requests are reviewed and merged quickly.
+5. Want more? Each merged pull request is credited in the release notes, and contributors with merged work can list it on their [Neul Labs talent profile](https://github.com/neul-labs/talent). After a few merged pull requests we invite regular contributors to the organization's Contributors team.
+
 ## Development Setup
 
 1. **Clone and Install**
    ```bash
-   git clone https://github.com/dipankar/fastworker.git
+   git clone https://github.com/neul-labs/fastworker.git
    cd fastworker
    uv sync --group dev
    ```

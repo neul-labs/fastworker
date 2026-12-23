@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/neul-labs/fastworker/discussions
+    about: Ask usage questions and discuss ideas in Discussions.
+  - name: Good first issues
+    url: https://github.com/neul-labs/fastworker/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22
+    about: Small, self-contained tasks with a "Done when" checklist.
+  - name: Report a security vulnerability
+    url: https://github.com/neul-labs/fastworker/security/advisories/new
+    about: Please report security issues privately.

@@ -363,6 +363,10 @@ uv run ruff check .
 
 MIT — see [LICENSE](LICENSE).
 
+## Contributing
+
+New contributors are welcome. Start with an issue labelled [`good first issue`](https://github.com/neul-labs/fastworker/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22): each one names the files involved and says when it is done. Comment "I'd like to take this" to claim it, then see [CONTRIBUTING.md](CONTRIBUTING.md) for setup and the checks CI runs. Questions go to [Discussions](https://github.com/neul-labs/fastworker/discussions).
+
 ## Part of the Neul Labs toolchain
 
 FastWorker is part of the Neul Labs orchestration toolchain:
