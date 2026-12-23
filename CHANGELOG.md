@@ -10,6 +10,7 @@
 ### Fixed
 - CLI commands return the handler's exit code, so failures exit non-zero ([#16](https://github.com/neul-labs/fastworker/pull/16)).
 - Cancelled tasks get a `CANCELLED` result and a `task.cancelled` event ([#68](https://github.com/neul-labs/fastworker/pull/68)).
+- Cron day-of-week fields use cron's numbering (Sunday is 0 or 7). Existing day-of-week schedules now fire one day earlier ([#69](https://github.com/neul-labs/fastworker/pull/69)).
 
 ### Changed
 - The README warns against PICKLE serialization with untrusted input ([#42](https://github.com/neul-labs/fastworker/pull/42)).
