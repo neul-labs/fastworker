@@ -79,6 +79,22 @@ class TestCronNext:
         now = datetime(2026, 1, 2, 12, 0, 0)  # Friday
         assert cron_next(expression, now) == expected
 
+    @pytest.mark.parametrize(
+        ("expression", "now", "expected"),
+        [
+            # Both restricted: the 1st of the month, or a Monday
+            ("0 0 1 * 1", datetime(2026, 1, 6, 12, 0), datetime(2026, 1, 12, 0, 0)),
+            ("0 0 1 * 1", datetime(2026, 1, 31, 12, 0), datetime(2026, 2, 1, 0, 0)),
+            # Only one restricted
+            ("0 0 1 * *", datetime(2026, 1, 6, 12, 0), datetime(2026, 2, 1, 0, 0)),
+            ("0 0 * * 1", datetime(2026, 1, 31, 12, 0), datetime(2026, 2, 2, 0, 0)),
+            # A step over "*" does not count as restricted: Mondays with an odd date
+            ("0 0 */2 * 1", datetime(2026, 1, 6, 12, 0), datetime(2026, 1, 19, 0, 0)),
+        ],
+    )
+    def test_day_of_month_and_day_of_week(self, expression, now, expected):
+        assert cron_next(expression, now) == expected
+
     def test_invalid_expression(self):
         with pytest.raises(ValueError, match="must have 5 fields"):
             cron_next("* * * *", datetime.now())

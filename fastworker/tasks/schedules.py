@@ -71,18 +71,23 @@ def cron_next(expression: str, from_time: datetime) -> Optional[datetime]:
     # Sunday is 0 in cron, and 7 is accepted for it too
     days_of_week = {day % 7 for day in _parse_cron_field(dow_field, 0, 7)}
 
+    # Like cron: when both day fields are restricted, a day that matches either one counts.
+    # A field that starts with "*", such as "*/2", is not restricted.
+    either_day = not dom_field.startswith("*") and not dow_field.startswith("*")
+
     # Start from the next minute
     candidate = from_time.replace(second=0, microsecond=0) + timedelta(minutes=1)
 
     # Search up to 2 years ahead to find a match
     end = from_time + timedelta(days=730)
     while candidate <= end:
+        dom_match = candidate.day in days_of_month
+        dow_match = candidate.isoweekday() % 7 in days_of_week
         if (
             candidate.month in months
-            and candidate.day in days_of_month
             and candidate.hour in hours
             and candidate.minute in minutes
-            and candidate.isoweekday() % 7 in days_of_week
+            and (dom_match or dow_match if either_day else dom_match and dow_match)
         ):
             return candidate
 
