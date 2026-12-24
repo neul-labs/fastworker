@@ -575,29 +575,30 @@ class ControlPlaneWorker(Worker):
 
     async def _process_and_respond(self, task: Task, respondent, priority: TaskPriority):
         """Process a single task and send the result back to the client."""
-        # Check if task has a future ETA — schedule it
-        if task.eta and task.eta > datetime.now():
-            import heapq
-
-            heapq.heappush(self._scheduled_heap, (task.eta, task.id, task, None))
-            logger.info(
-                f"Task {task.id} scheduled for {task.eta.isoformat()} "
-                f"(in {(task.eta - datetime.now()).total_seconds():.1f}s)"
-            )
-            return
-
-        # Attach cancel event to the task object for the worker to check
-        task._cancel_event = self._cancel_events.get(task.id)
-        await self.event_bus.emit(
-            "task.started",
-            {
-                "task_id": task.id,
-                "name": task.name,
-                "priority": priority.value,
-            },
-        )
-
         try:
+            # Check if task has a future ETA — schedule it. Inside the try
+            # so an error here still produces a FAILURE reply below.
+            if task.eta and task.eta > datetime.now():
+                import heapq
+
+                heapq.heappush(self._scheduled_heap, (task.eta, task.id, task, None))
+                logger.info(
+                    f"Task {task.id} scheduled for {task.eta.isoformat()} "
+                    f"(in {(task.eta - datetime.now()).total_seconds():.1f}s)"
+                )
+                return
+
+            # Attach cancel event to the task object for the worker to check
+            task._cancel_event = self._cancel_events.get(task.id)
+            await self.event_bus.emit(
+                "task.started",
+                {
+                    "task_id": task.id,
+                    "name": task.name,
+                    "priority": priority.value,
+                },
+            )
+
             subworker = self._select_subworker(priority)
 
             if subworker:

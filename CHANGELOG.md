@@ -8,6 +8,7 @@
 - A timeout option for blocking task submission ([#18](https://github.com/neul-labs/fastworker/pull/18)).
 
 ### Fixed
+- Timezone-aware `eta` values no longer crash the control plane: `Task` normalizes an aware `eta` to naive local time, and the ETA check runs inside the error handler so failures still send a `FAILURE` reply ([#82](https://github.com/neul-labs/fastworker/issues/82)).
 - CLI commands return the handler's exit code, so failures exit non-zero ([#16](https://github.com/neul-labs/fastworker/pull/16)).
 
 ### Changed

@@ -5,7 +5,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class TaskPriority(str, Enum):
@@ -64,6 +64,19 @@ class Task(BaseModel):
     # Scheduling
     timeout: Optional[float] = None
     eta: Optional[datetime] = None
+
+    @field_validator("eta")
+    @classmethod
+    def _normalize_eta(cls, eta: Optional[datetime]) -> Optional[datetime]:
+        """Normalize eta to naive local time.
+
+        The rest of the system (countdown, the control plane's scheduled
+        heap) works in naive local time, so an aware eta is converted at
+        this boundary instead of crashing naive/aware comparisons later.
+        """
+        if eta is not None and eta.tzinfo is not None and eta.utcoffset() is not None:
+            return eta.astimezone().replace(tzinfo=None)
+        return eta
 
     # Routing
     assigned_worker: Optional[str] = None

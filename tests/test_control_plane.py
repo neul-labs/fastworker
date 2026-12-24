@@ -1,7 +1,8 @@
 """Test cases for FastWorker ControlPlaneWorker."""
 
 from collections import OrderedDict
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -436,3 +437,39 @@ def test_result_cache_double_store(control_plane):
     # Should return the second result
     cached = control_plane._get_result(task_id)
     assert cached.result["value"] == 2
+
+
+@pytest.mark.asyncio
+async def test_aware_eta_in_future_is_scheduled(control_plane):
+    """A timezone-aware eta one hour ahead lands on the scheduled heap."""
+    eta = datetime.now(timezone.utc) + timedelta(hours=1)
+    task = Task(name="test_task", eta=eta)
+    respondent = AsyncMock()
+
+    await control_plane._process_and_respond(task, respondent, TaskPriority.NORMAL)
+
+    assert task.eta.tzinfo is None
+    assert len(control_plane._scheduled_heap) == 1
+    heap_eta, heap_task_id, heap_task, meta = control_plane._scheduled_heap[0]
+    assert heap_task_id == task.id
+    assert heap_task is task
+    assert meta is None
+    assert heap_eta > datetime.now()
+    respondent.send.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_aware_eta_in_past_runs_immediately(control_plane):
+    """A timezone-aware eta one hour in the past executes right away."""
+    eta = datetime.now(timezone.utc) - timedelta(hours=1)
+    task = Task(name="test_task", eta=eta)
+    respondent = AsyncMock()
+    result = TaskResult(task_id=task.id, status=TaskStatus.SUCCESS, result=42)
+    control_plane._execute_task = AsyncMock(return_value=result)
+
+    await control_plane._process_and_respond(task, respondent, TaskPriority.NORMAL)
+
+    assert task.eta.tzinfo is None
+    assert control_plane._scheduled_heap == []
+    control_plane._execute_task.assert_awaited_once_with(task)
+    respondent.send.assert_awaited_once()
