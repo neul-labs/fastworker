@@ -33,6 +33,8 @@ class Client:
     - FASTWORKER_SERIALIZATION_FORMAT: Serialization format (JSON or PICKLE)
     - FASTWORKER_TIMEOUT: Task timeout in seconds (default: 30)
     - FASTWORKER_RETRIES: Number of retries for failed submissions (default: 3)
+    - FASTWORKER_DISCOVERY_TIMEOUT: Longest time start() waits for a worker, in
+      seconds (default: 2)
     """
 
     def __init__(
@@ -63,6 +65,7 @@ class Client:
         # Built-in service discovery bus
         self.discovery_bus = BusPattern(self.discovery_address, listen=False)
         self.workers = set()
+        self._worker_found = asyncio.Event()
 
         # Task queue for pending tasks (when no workers available)
         self.pending_tasks: deque = deque()
@@ -76,8 +79,18 @@ class Client:
         self._task_processor_task: Optional[asyncio.Task] = None
         self._submission_tasks: set[asyncio.Task] = set()
 
-    async def start(self):
-        """Start the client with built-in service discovery."""
+    async def start(self, wait_for_workers: Optional[float] = None):
+        """Start the client with built-in service discovery.
+
+        Returns as soon as the first worker is found.
+
+        Args:
+            wait_for_workers: Longest time to wait for a worker, in seconds. Defaults to
+                FASTWORKER_DISCOVERY_TIMEOUT, or 2. With 0, returns immediately. Tasks
+                submitted before a worker is found are queued until one is.
+        """
+        if wait_for_workers is None:
+            wait_for_workers = float(os.getenv("FASTWORKER_DISCOVERY_TIMEOUT", "2.0"))
         logger.info("Starting client with built-in discovery")
         logger.info(f"Discovery address: {self.discovery_address}")
         await self.discovery_bus.start()
@@ -90,9 +103,12 @@ class Client:
         # Start background task processor
         self._task_processor_task = asyncio.create_task(self._process_pending_tasks())
 
-        # Give more time to discover workers (especially if control plane starts after client)
-        logger.info("Waiting for worker discovery...")
-        await asyncio.sleep(2.0)  # Increased from 0.5 to 2.0 seconds
+        if wait_for_workers > 0 and not self.workers:
+            logger.info("Waiting for worker discovery...")
+            try:
+                await asyncio.wait_for(self._worker_found.wait(), timeout=wait_for_workers)
+            except asyncio.TimeoutError:
+                logger.info(f"No worker found within {wait_for_workers} seconds")
         logger.info(f"Client started. Discovered {len(self.workers)} workers: {list(self.workers)}")
 
     async def _listen_for_workers(self):
@@ -112,6 +128,7 @@ class Client:
                         worker_id = parts[1]
                         worker_address = parts[2]  # This is the full address
                         self.workers.add((worker_id, worker_address))
+                        self._worker_found.set()
                         logger.info(f"Discovered worker: {worker_id} at {worker_address}")
                     else:
                         logger.warning(f"Invalid WORKER_ANNOUNCE format: {message}")

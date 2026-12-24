@@ -13,6 +13,7 @@
 - `Client` keeps references to its background tasks, so discovery and submissions cannot be garbage-collected while running, and `stop()` cancels the discovery listener ([#78](https://github.com/neul-labs/fastworker/pull/78)).
 
 ### Changed
+- `Client.start()` returns as soon as a worker is found instead of always sleeping 2 seconds; the limit is `wait_for_workers` or `FASTWORKER_DISCOVERY_TIMEOUT` ([#79](https://github.com/neul-labs/fastworker/pull/79)).
 - The README warns against PICKLE serialization with untrusted input ([#42](https://github.com/neul-labs/fastworker/pull/42)).
 - CI audits dependencies for vulnerabilities and licences ([#23](https://github.com/neul-labs/fastworker/pull/23)), and runs the discovery and FastAPI integration tests ([#32](https://github.com/neul-labs/fastworker/pull/32), [#35](https://github.com/neul-labs/fastworker/pull/35)).
 
