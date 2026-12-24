@@ -31,8 +31,9 @@ class TestParseCronField:
     def test_range_with_step(self):
         assert _parse_cron_field("1-5/2", 0, 5) == {1, 3, 5}
 
-    def test_out_of_range_filtered(self):
-        assert _parse_cron_field("3,7", 0, 5) == {3}
+    def test_out_of_range_rejected(self):
+        with pytest.raises(ValueError, match="'7' is not between 0 and 5"):
+            _parse_cron_field("3,7", 0, 5)
 
 
 class TestCronNext:
@@ -160,3 +161,45 @@ class TestComputeNextEta:
         now = datetime(2026, 1, 1, 12, 0, 0)
         result = compute_next_eta(config, now, 0)
         assert result == datetime(2026, 1, 1, 13, 0)
+
+
+class TestInvalidCron:
+    @pytest.mark.parametrize(
+        ("expression", "field"),
+        [
+            ("60 * * * *", "minute"),
+            ("* 24 * * *", "hour"),
+            ("* * 0 * *", "day-of-month"),
+            ("* * * 13 *", "month"),
+            ("* * * * 8", "day-of-week"),
+            ("*/0 * * * *", "minute"),
+            ("*/-5 * * * *", "minute"),
+            ("a * * * *", "minute"),
+            ("0 9 * * MON", "day-of-week"),
+            ("1- * * * *", "minute"),
+            ("1,,2 * * * *", "minute"),
+            ("1/2/3 * * * *", "minute"),
+            ("50-70 * * * *", "minute"),
+            ("* 17-9 * * *", "hour"),
+        ],
+    )
+    def test_rejected_when_created(self, expression, field):
+        with pytest.raises(ValueError, match=f"Invalid cron {field} field"):
+            ScheduleConfig(cron_expression=expression)
+
+    def test_wrong_number_of_fields_rejected_when_created(self):
+        with pytest.raises(ValueError, match="5 fields"):
+            ScheduleConfig(cron_expression="* * * *")
+
+    @pytest.mark.parametrize("expression", ["*/15 9-17 * * 1-5", "0 0 1,15 * 7", "5-5 * * * *"])
+    def test_valid_expressions_accepted(self, expression):
+        assert ScheduleConfig(cron_expression=expression).cron_expression == expression
+
+    def test_task_decorator_fails_at_import_time(self):
+        from fastworker.tasks.registry import task
+
+        with pytest.raises(ValueError, match="minute"):
+
+            @task(cron="60 * * * *")
+            def never_registered():
+                pass

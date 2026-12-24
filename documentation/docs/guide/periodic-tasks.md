@@ -60,6 +60,8 @@ minute hour day-of-month month day-of-week
 
 If both day fields are restricted, the task runs when **either** matches, as in cron: `0 0 1 * 1` runs on the 1st of the month and on every Monday. A field that starts with `*`, such as `*/2`, does not count as restricted.
 
+An invalid expression, such as `60 * * * *` or `0 9 * * MON`, raises a `ValueError` when the module is imported. Only numbers are accepted, not month or day names.
+
 ### Common Patterns
 
 ```python
