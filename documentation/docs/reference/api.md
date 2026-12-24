@@ -427,14 +427,15 @@ $ fastworker health --address tcp://127.0.0.1:5555
 ok tcp://127.0.0.1:5555 role=control-plane workers=1 queue_depth=0
 
 $ fastworker health --address tcp://127.0.0.1:5555 --json
-{"status": "ok", "role": "control-plane", "workers": 1, "queue_depth": 0}
+{"status": "ok", "role": "control-plane", "workers": 1, "inactive_workers": 0, "queue_depth": 0}
 
 $ fastworker health --address tcp://127.0.0.1:5599 --timeout 1
 health: tcp://127.0.0.1:5599 did not answer within 1.0s: Timed out
 ```
 
-`workers` counts the control plane itself plus registered subworkers; a subworker
-reports `role=subworker`. As a Kubernetes `exec` probe:
+`workers` counts the control plane itself plus its active subworkers. In the JSON reply of
+a control plane, `inactive_workers` counts the subworkers without a heartbeat for 30 seconds.
+A subworker reports `role=subworker`. As a Kubernetes `exec` probe:
 
 ```yaml
 livenessProbe:

@@ -497,10 +497,14 @@ class ControlPlaneWorker(Worker):
 
                 # Control message from `fastworker health`, not a task
                 if isinstance(task_data, dict) and task_data.get("action") == "health":
+                    active = sum(
+                        1 for info in self.subworkers.values() if info["status"] == "active"
+                    )
                     reply = {
                         "status": "ok",
                         "role": self.role,
-                        "workers": len(self.subworkers) + 1,
+                        "workers": active + 1,
+                        "inactive_workers": len(self.subworkers) - active,
                         "queue_depth": sum(len(queue) for queue in self.task_queue.values()),
                     }
                     await respondent.send(
