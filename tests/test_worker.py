@@ -1,10 +1,11 @@
 """Test cases for FastWorker Worker."""
 
-from unittest.mock import patch
+import asyncio
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from fastworker.tasks.models import Task, TaskPriority
+from fastworker.tasks.models import CallbackInfo, Task, TaskPriority, TaskStatus
 from fastworker.tasks.registry import task, task_registry
 from fastworker.workers.worker import Worker
 
@@ -95,3 +96,45 @@ def test_task_registry_operations():
     # Test listing tasks
     tasks = task_registry.list_tasks()
     assert "sample_task" in tasks
+
+
+CALLBACK = CallbackInfo(address="tcp://127.0.0.1:5999", data={"key": "value"})
+
+
+@pytest.mark.asyncio
+async def test_timeout_sends_callback(worker, monkeypatch):
+    @task
+    async def slow_task():
+        await asyncio.sleep(5)
+
+    send_callback = AsyncMock()
+    monkeypatch.setattr(worker, "_send_callback", send_callback)
+
+    result = await worker._execute_task(Task(name="slow_task", timeout=0.05, callback=CALLBACK))
+
+    assert result.status == TaskStatus.FAILURE
+    send_callback.assert_awaited_once_with(result)
+    assert result.callback == CALLBACK
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("when", ["before", "during"])
+async def test_cancellation_sends_callback(worker, monkeypatch, when):
+    cancelled = asyncio.Event()
+
+    @task
+    async def cancelled_task():
+        cancelled.set()
+
+    if when == "before":
+        cancelled.set()
+    send_callback = AsyncMock()
+    monkeypatch.setattr(worker, "_send_callback", send_callback)
+    task_object = Task(name="cancelled_task", callback=CALLBACK)
+    task_object._cancel_event = cancelled
+
+    result = await worker._execute_task(task_object)
+
+    assert result.status == TaskStatus.CANCELLED
+    send_callback.assert_awaited_once_with(result)
+    assert result.callback == CALLBACK
