@@ -152,3 +152,73 @@ def test_send_error_response():
     h.send_error_response("something broke", 503)
     assert h._status == 503
     assert h._response_data["error"] == "something broke"
+
+
+def test_retry_requeues_original_task_on_control_plane_loop():
+    import asyncio
+    import threading
+    from collections import deque
+
+    from fastworker.gui.server import ManagementRequestHandler
+    from fastworker.tasks.models import Task, TaskPriority, TaskResult, TaskStatus
+    from fastworker.workers.control_plane import ControlPlaneWorker
+
+    queue_append_threads = []
+
+    class RecordingQueue(deque):
+        def append(self, item):
+            queue_append_threads.append(threading.get_ident())
+            super().append(item)
+
+    # Run the control plane's loop on its own thread, as the real worker does.
+    loop = asyncio.new_event_loop()
+    loop_thread = threading.Thread(target=loop.run_forever, daemon=True)
+    loop_thread.start()
+    try:
+        cp = ControlPlaneWorker.__new__(ControlPlaneWorker)
+        cp.result_cache = OrderedDict()
+        cp.result_cache_max_size = 100
+        cp.result_cache_ttl_seconds = 3600
+        cp.result_store = None
+        cp.active_tasks = {}
+        cp._cancel_events = {}
+        cp.task_queue = {p: RecordingQueue() for p in TaskPriority}
+        cp._loop = loop
+
+        original = Task(name="add", args=(2, 3), kwargs={"scale": 1}, priority=TaskPriority.HIGH)
+        cp._store_result(
+            TaskResult(task_id=original.id, status=TaskStatus.FAILURE, error="boom"),
+            task=original,
+        )
+
+        handler = ManagementRequestHandler.__new__(ManagementRequestHandler)
+        handler.control_plane = cp
+        responses = []
+        handler._send_json_response = lambda data, status=200: responses.append((status, data))
+        handler._send_error_response = lambda message, status=400: responses.append(
+            (status, {"error": message})
+        )
+
+        handler._handle_retry(original.id)
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        loop_thread.join(timeout=5)
+        loop.close()
+
+    assert len(responses) == 1
+    status, body = responses[0]
+    assert status == 200
+
+    high_queue = cp.task_queue[TaskPriority.HIGH]
+    assert len(high_queue) == 1
+    requeued = high_queue[0]
+    assert isinstance(requeued, Task)
+    assert requeued.id != original.id
+    assert requeued.name == "add"
+    assert requeued.args == (2, 3)
+    assert requeued.kwargs == {"scale": 1}
+    assert requeued.priority == TaskPriority.HIGH
+    assert len(cp.task_queue[TaskPriority.NORMAL]) == 0
+
+    assert body == {"task_id": requeued.id, "original_task_id": original.id, "retrying": True}
+    assert queue_append_threads == [loop_thread.ident]
