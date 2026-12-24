@@ -157,6 +157,10 @@ class ControlPlaneWorker(Worker):
         # Cancellation tracking: task_id -> asyncio.Event set when cancelled
         self._cancel_events: dict[str, asyncio.Event] = {}
 
+        # Event loop the control plane runs on; set in start(). Cross-thread
+        # callers (e.g. the GUI HTTP thread) must schedule queue mutations on it.
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+
         # Scheduled tasks: heapq of (eta, task_id, task, meta)
         # meta is None for one-shot, dict with is_periodic/schedule_config/times_run for periodic
         self._scheduled_heap: list[tuple] = []
@@ -204,6 +208,7 @@ class ControlPlaneWorker(Worker):
     async def start(self):
         """Start the control plane worker."""
         logger.info(f"Starting control plane worker {self.worker_id}")
+        self._loop = asyncio.get_running_loop()
 
         if not await self.lifecycle.start():
             logger.error(f"Control plane {self.worker_id} failed to transition from INIT")
@@ -604,7 +609,7 @@ class ControlPlaneWorker(Worker):
                 await self._send_task_to_subworker(task, subworker, respondent)
             else:
                 result = await self._execute_task(task)
-                self._store_result(result)
+                self._store_result(result, task=task)
                 result_data = TaskSerializer.serialize(
                     result.model_dump(), self.serialization_format
                 )
@@ -631,7 +636,7 @@ class ControlPlaneWorker(Worker):
                 started_at=None,
                 completed_at=datetime.now(),
             )
-            self._store_result(error_result)
+            self._store_result(error_result, task=task)
             await self.event_bus.emit(
                 "task.failed",
                 {
@@ -734,7 +739,7 @@ class ControlPlaneWorker(Worker):
             )
 
             result = await self._execute_task(task)
-            self._store_result(result)
+            self._store_result(result, task=task)
 
             await self.event_bus.emit(
                 f"task.{result.status.value}",
@@ -910,7 +915,7 @@ class ControlPlaneWorker(Worker):
                 result = TaskResult(**result_dict)
 
                 # Store result in cache
-                self._store_result(result)
+                self._store_result(result, task=task)
 
                 # Update subworker load
                 self.subworkers[subworker_id]["load"] = max(
@@ -957,8 +962,12 @@ class ControlPlaneWorker(Worker):
                 logger.error(f"Error monitoring subworkers: {e}")
                 await asyncio.sleep(5.0)
 
-    def _store_result(self, result: TaskResult):
-        """Store a task result in the cache with LRU eviction."""
+    def _store_result(self, result: TaskResult, task: Optional[Task] = None):
+        """Store a task result in the cache with LRU eviction.
+
+        ``task`` is the original Task; it is kept alongside the result so a
+        failed task can be retried with its name, args, kwargs and priority.
+        """
         task_id = result.task_id
         now = datetime.now()
 
@@ -978,6 +987,7 @@ class ControlPlaneWorker(Worker):
         # Store new result
         self.result_cache[task_id] = {
             "result": result,
+            "task": task,
             "stored_at": now,
             "last_accessed": now,
         }
@@ -990,6 +1000,41 @@ class ControlPlaneWorker(Worker):
         logger.debug(
             f"Stored result for task {task_id} in cache (cache size: {len(self.result_cache)})"
         )
+
+    async def _retry_failed_task(self, task_id: str) -> str:
+        """Re-queue a failed task as a new Task. Must run on the control plane loop.
+
+        Returns the new task id. Raises KeyError if the task is not cached and
+        ValueError if it is not a failure or its original Task is unavailable.
+        """
+        result = self._get_result(task_id)
+        if result is None:
+            raise KeyError(task_id)
+        if result.status != TaskStatus.FAILURE:
+            raise ValueError("Task is not in a retryable state")
+
+        original = self.result_cache[task_id].get("task")
+        if original is None:
+            raise ValueError("Original task is not available for retry")
+
+        self.active_tasks.pop(task_id, None)
+        self._cancel_events.pop(task_id, None)
+
+        new_task = Task(
+            name=original.name,
+            args=original.args,
+            kwargs=dict(original.kwargs),
+            priority=original.priority,
+            callback=original.callback,
+            max_retries=original.max_retries,
+            retry_delay=original.retry_delay,
+            retry_backoff=original.retry_backoff,
+            retry_backoff_max=original.retry_backoff_max,
+            timeout=original.timeout,
+        )
+        self.task_queue[new_task.priority].append(new_task)
+        logger.info(f"Task {task_id} re-queued as {new_task.id} ({new_task.priority})")
+        return new_task.id
 
     def _get_result(self, task_id: str) -> Optional[TaskResult]:
         """Get a task result from cache, updating access time."""

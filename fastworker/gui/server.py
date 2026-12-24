@@ -1,5 +1,6 @@
 """HTTP Management Server for FastWorker Control Plane GUI."""
 
+import asyncio
 import json
 import logging
 import os
@@ -232,24 +233,30 @@ class ManagementRequestHandler(SimpleHTTPRequestHandler):
             self._send_error_response("Control plane not available", 503)
             return
 
-        entry = cp.result_cache.get(task_id)
-        if not entry:
+        # The queue belongs to the control plane's event loop, so the mutation
+        # is scheduled there rather than done on this HTTP thread.
+        loop = getattr(cp, "_loop", None)
+        if loop is None or loop.is_closed():
+            self._send_error_response("Control plane event loop not available", 503)
+            return
+
+        future = asyncio.run_coroutine_threadsafe(cp._retry_failed_task(task_id), loop)
+        try:
+            new_task_id = future.result(timeout=10)
+        except KeyError:
             self._send_error_response(f"Task {task_id} not found", 404)
             return
-
-        result = entry.get("result")
-        if not result or result.status.value != "failure":
-            self._send_error_response("Task is not in a retryable state", 400)
+        except ValueError as e:
+            self._send_error_response(str(e), 400)
+            return
+        except TimeoutError:
+            future.cancel()
+            self._send_error_response("Timed out waiting for control plane", 504)
             return
 
-        # Re-queue the task by creating a new one and submitting it
-        from fastworker.tasks.models import TaskPriority
-
-        cp.active_tasks.pop(task_id, None)
-        cp._cancel_events.pop(task_id, None)
-        cp.task_queue[TaskPriority.NORMAL].append(result)
-
-        self._send_json_response({"task_id": task_id, "retrying": True})
+        self._send_json_response(
+            {"task_id": new_task_id, "original_task_id": task_id, "retrying": True}
+        )
 
     def _handle_status(self):
         if not self.control_plane:
