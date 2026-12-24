@@ -426,7 +426,7 @@ class ControlPlaneWorker(Worker):
             new_queue = deque(t for t in queue if t.id != task_id)
             if len(new_queue) != len(queue):
                 self.task_queue[priority] = new_queue
-                self._store_cancel_result(task_id)
+                await self._store_cancel_result(task_id)
                 logger.info(f"Task {task_id} cancelled from {priority} queue")
                 return True
 
@@ -438,7 +438,7 @@ class ControlPlaneWorker(Worker):
                 import heapq
 
                 heapq.heapify(self._scheduled_heap)
-                self._store_cancel_result(task_id)
+                await self._store_cancel_result(task_id)
                 logger.info(f"Task {task_id} cancelled from scheduled heap")
                 return True
 
@@ -446,7 +446,7 @@ class ControlPlaneWorker(Worker):
         if task_id in self.active_tasks:
             if task_id in self._cancel_events:
                 self._cancel_events[task_id].set()
-                self._store_cancel_result(task_id)
+                await self._store_cancel_result(task_id)
                 logger.info(f"Task {task_id} cancel signal sent to worker")
                 return True
 
