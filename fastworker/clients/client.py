@@ -4,7 +4,7 @@ import asyncio
 import logging
 import os
 from collections import deque
-from typing import Any, Dict, Optional
+from typing import Any, Coroutine, Dict, Optional
 from urllib.parse import urlparse
 
 from fastworker.patterns.nng_patterns import (
@@ -33,6 +33,8 @@ class Client:
     - FASTWORKER_SERIALIZATION_FORMAT: Serialization format (JSON or PICKLE)
     - FASTWORKER_TIMEOUT: Task timeout in seconds (default: 30)
     - FASTWORKER_RETRIES: Number of retries for failed submissions (default: 3)
+    - FASTWORKER_DISCOVERY_TIMEOUT: Longest time start() waits for a worker, in
+      seconds (default: 2)
     """
 
     def __init__(
@@ -63,6 +65,7 @@ class Client:
         # Built-in service discovery bus
         self.discovery_bus = BusPattern(self.discovery_address, listen=False)
         self.workers = set()
+        self._worker_found = asyncio.Event()
 
         # Task queue for pending tasks (when no workers available)
         self.pending_tasks: deque = deque()
@@ -70,11 +73,24 @@ class Client:
         # Task results storage (task_id -> TaskResult)
         self.task_results: Dict[str, TaskResult] = {}
 
-        # Background task processor
-        self._task_processor_task = None
+        # Background tasks. asyncio keeps only weak references to tasks, so they are
+        # stored here to stop them being garbage-collected before they finish.
+        self._listener_task: Optional[asyncio.Task] = None
+        self._task_processor_task: Optional[asyncio.Task] = None
+        self._submission_tasks: set[asyncio.Task] = set()
 
-    async def start(self):
-        """Start the client with built-in service discovery."""
+    async def start(self, wait_for_workers: Optional[float] = None):
+        """Start the client with built-in service discovery.
+
+        Returns as soon as the first worker is found.
+
+        Args:
+            wait_for_workers: Longest time to wait for a worker, in seconds. Defaults to
+                FASTWORKER_DISCOVERY_TIMEOUT, or 2. With 0, returns immediately. Tasks
+                submitted before a worker is found are queued until one is.
+        """
+        if wait_for_workers is None:
+            wait_for_workers = float(os.getenv("FASTWORKER_DISCOVERY_TIMEOUT", "2.0"))
         logger.info("Starting client with built-in discovery")
         logger.info(f"Discovery address: {self.discovery_address}")
         await self.discovery_bus.start()
@@ -82,14 +98,17 @@ class Client:
         self.running = True
 
         # Start listening for worker announcements
-        asyncio.create_task(self._listen_for_workers())
+        self._listener_task = asyncio.create_task(self._listen_for_workers())
 
         # Start background task processor
         self._task_processor_task = asyncio.create_task(self._process_pending_tasks())
 
-        # Give more time to discover workers (especially if control plane starts after client)
-        logger.info("Waiting for worker discovery...")
-        await asyncio.sleep(2.0)  # Increased from 0.5 to 2.0 seconds
+        if wait_for_workers > 0 and not self.workers:
+            logger.info("Waiting for worker discovery...")
+            try:
+                await asyncio.wait_for(self._worker_found.wait(), timeout=wait_for_workers)
+            except asyncio.TimeoutError:
+                logger.info(f"No worker found within {wait_for_workers} seconds")
         logger.info(f"Client started. Discovered {len(self.workers)} workers: {list(self.workers)}")
 
     async def _listen_for_workers(self):
@@ -109,6 +128,7 @@ class Client:
                         worker_id = parts[1]
                         worker_address = parts[2]  # This is the full address
                         self.workers.add((worker_id, worker_address))
+                        self._worker_found.set()
                         logger.info(f"Discovered worker: {worker_id} at {worker_address}")
                     else:
                         logger.warning(f"Invalid WORKER_ANNOUNCE format: {message}")
@@ -134,13 +154,19 @@ class Client:
                 if self.workers and self.pending_tasks:
                     task = self.pending_tasks.popleft()
                     # Submit task in background (don't await, fire and forget)
-                    asyncio.create_task(self._submit_task_internal(task))
+                    self._submit_in_background(self._submit_task_internal(task))
                 else:
                     # Wait a bit before checking again
                     await asyncio.sleep(0.1)
             except Exception as e:
                 logger.error(f"Error processing pending tasks: {e}")
                 await asyncio.sleep(0.1)
+
+    def _submit_in_background(self, submission: Coroutine[Any, Any, Any]) -> None:
+        """Run a submission without waiting for it, keeping a reference until it is done."""
+        task = asyncio.create_task(submission)
+        self._submission_tasks.add(task)
+        task.add_done_callback(self._submission_tasks.discard)
 
     async def _submit_task_internal(self, task: Task) -> TaskResult:
         """Internal method to submit a task to workers."""
@@ -308,7 +334,7 @@ class Client:
             )
             self.task_results[task.id] = result
 
-        asyncio.create_task(self._submit_task_internal_with_error_handling(task))
+        self._submit_in_background(self._submit_task_internal_with_error_handling(task))
         return task.id
 
     async def _submit_task_internal_with_error_handling(self, task: Task):
@@ -375,7 +401,7 @@ class Client:
         self.task_results[task.id] = result
 
         # Submit task in background (non-blocking)
-        asyncio.create_task(self._submit_task_internal_with_error_handling(task))
+        self._submit_in_background(self._submit_task_internal_with_error_handling(task))
 
         # Return task ID immediately
         return task.id
@@ -513,6 +539,8 @@ class Client:
         """Stop the client."""
         logger.info("Stopping client")
         self.running = False
+        if self._listener_task:
+            self._listener_task.cancel()
         if self._task_processor_task:
             self._task_processor_task.cancel()
         self.discovery_bus.close()

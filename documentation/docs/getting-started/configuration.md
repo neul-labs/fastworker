@@ -14,6 +14,7 @@ All FastWorker components can be configured using environment variables with the
 | `FASTWORKER_SERIALIZATION_FORMAT` | Serialization format (`JSON` or `PICKLE`) | `JSON` |
 | `FASTWORKER_TIMEOUT` | Task timeout in seconds | `30` |
 | `FASTWORKER_RETRIES` | Number of retries for failed submissions | `3` |
+| `FASTWORKER_DISCOVERY_TIMEOUT` | Longest time `start()` waits for the first worker, in seconds (`0` does not wait) | `2` |
 
 ```bash
 export FASTWORKER_DISCOVERY_ADDRESS="tcp://10.0.0.1:5550"

@@ -52,6 +52,8 @@ Start the client and connect to workers.
 await client.start()
 ```
 
+It returns as soon as the first worker is found, or after `wait_for_workers` seconds (default: `FASTWORKER_DISCOVERY_TIMEOUT`, or 2). `start(wait_for_workers=0)` returns immediately. Tasks submitted before a worker is found are queued until one is.
+
 ##### `stop()`
 
 Stop the client and close connections.
