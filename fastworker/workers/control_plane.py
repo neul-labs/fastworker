@@ -338,12 +338,25 @@ class ControlPlaneWorker(Worker):
             except Exception as e:
                 logger.error(f"Error in periodic announcements: {e}")
 
+    async def _send_error_reply(self, server: ReqRepPattern, error: str) -> None:
+        """Answer a request that could not be handled, so the requester does not wait for a reply."""
+        try:
+            reply = {"status": "error", "error": error}
+            await server.send(TaskSerializer.serialize(reply, self.serialization_format))
+        except Exception as e:
+            logger.error(f"Failed to send error reply: {e}")
+
     async def _handle_subworker_registrations(self):
         """Handle subworker registration requests."""
         while self.running:
             try:
                 # Receive registration request
                 data = await self.subworker_registry.recv()
+            except Exception as e:
+                logger.error(f"Error receiving subworker registration: {e}")
+                continue
+
+            try:
                 registration = TaskSerializer.deserialize(data, self.serialization_format)
 
                 subworker_id = registration.get("subworker_id")
@@ -372,15 +385,28 @@ class ControlPlaneWorker(Worker):
                     ack = {"status": "registered", "subworker_id": subworker_id}
                     ack_data = TaskSerializer.serialize(ack, self.serialization_format)
                     await self.subworker_registry.send(ack_data)
+                else:
+                    logger.warning("Subworker registration without subworker_id or address")
+                    await self._send_error_reply(
+                        self.subworker_registry, "Missing subworker_id or address"
+                    )
 
             except Exception as e:
                 logger.error(f"Error handling subworker registration: {e}")
+                await self._send_error_reply(
+                    self.subworker_registry, f"Could not handle registration: {e}"
+                )
 
     async def _handle_result_queries(self):
         """Handle result queries and cancel requests from clients."""
         while self.running:
             try:
                 data = await self.result_query_server.recv()
+            except Exception as e:
+                logger.error(f"Error receiving result query: {e}")
+                continue
+
+            try:
                 query = TaskSerializer.deserialize(data, self.serialization_format)
 
                 action = query.get("action", "query")
@@ -417,6 +443,9 @@ class ControlPlaneWorker(Worker):
 
             except Exception as e:
                 logger.error(f"Error handling result query: {e}")
+                await self._send_error_reply(
+                    self.result_query_server, f"Could not handle query: {e}"
+                )
 
     async def _handle_cancel(self, task_id: str) -> bool:
         """Cancel a task: remove from queues, signal workers, or mark in-flight."""
