@@ -21,6 +21,7 @@ from fastworker.tasks.models import (
 from fastworker.tasks.serializer import SerializationFormat, TaskSerializer
 from fastworker.telemetry.metrics import record_task_metric
 from fastworker.telemetry.tracer import trace_operation
+from fastworker.utils.settings import number_setting
 
 logger = logging.getLogger(__name__)
 
@@ -56,8 +57,8 @@ class Client:
         else:
             self.serialization_format = serialization_format
 
-        self.timeout = timeout or int(os.getenv("FASTWORKER_TIMEOUT", "30"))
-        self.retries = retries or int(os.getenv("FASTWORKER_RETRIES", "3"))
+        self.timeout = number_setting("timeout", timeout, "FASTWORKER_TIMEOUT", 30)
+        self.retries = number_setting("retries", retries, "FASTWORKER_RETRIES", 3)
         self.running = False
 
         # Built-in service discovery bus

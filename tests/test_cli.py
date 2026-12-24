@@ -86,7 +86,7 @@ def test_start_worker(mock_run, mock_worker_class):
             worker_id="test-worker",
             base_address="tcp://127.0.0.1:5555",
             discovery_address="tcp://127.0.0.1:5550",
-            concurrency=1,
+            concurrency=None,  # Worker applies FASTWORKER_WORKER_CONCURRENCY or 1
         )
         mock_run.assert_called_once_with(mock_worker.start())
 
