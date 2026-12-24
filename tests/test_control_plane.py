@@ -12,6 +12,8 @@ from fastworker.tasks.models import (
     TaskResult,
     TaskStatus,
 )
+from fastworker.tasks.registry import task as register_task
+from fastworker.tasks.schedules import ScheduleConfig
 from fastworker.workers.control_plane import ControlPlaneWorker
 
 
@@ -461,4 +463,28 @@ async def test_cancel_stores_result_and_emits_event(control_plane, place):
     event = await asyncio.wait_for(next_event, timeout=1)
     assert event["name"] == "task.cancelled"
     assert event["data"]["task_id"] == task.id
+    assert control_plane._get_result(task.id).status == TaskStatus.CANCELLED
+
+
+@pytest.mark.asyncio
+async def test_running_periodic_task_can_be_cancelled(control_plane):
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    @register_task
+    async def periodic_task():
+        started.set()
+        await finish.wait()
+
+    task = Task(name="periodic_task")
+    meta = {"schedule_config": ScheduleConfig(repeat_interval=60), "times_run": 0}
+    run = asyncio.create_task(
+        control_plane._execute_periodic(task, "periodic_task", meta, datetime.now())
+    )
+    await asyncio.wait_for(started.wait(), timeout=1)
+
+    assert await control_plane._handle_cancel(task.id) is True
+    finish.set()
+    await asyncio.wait_for(run, timeout=1)
+
     assert control_plane._get_result(task.id).status == TaskStatus.CANCELLED
