@@ -462,3 +462,18 @@ async def test_cancel_stores_result_and_emits_event(control_plane, place):
     assert event["name"] == "task.cancelled"
     assert event["data"]["task_id"] == task.id
     assert control_plane._get_result(task.id).status == TaskStatus.CANCELLED
+
+
+def test_explicit_zero_cache_settings_are_respected(monkeypatch):
+    monkeypatch.setenv("FASTWORKER_RESULT_CACHE_TTL", "70")
+    monkeypatch.setenv("FASTWORKER_RESULT_CACHE_SIZE", "7")
+    cp = ControlPlaneWorker(gui_enabled=False, result_cache_ttl_seconds=0, result_cache_max_size=0)
+    assert (cp.result_cache_ttl_seconds, cp.result_cache_max_size) == (0, 0)
+    cp = ControlPlaneWorker(gui_enabled=False)
+    assert (cp.result_cache_ttl_seconds, cp.result_cache_max_size) == (70, 7)
+
+
+@pytest.mark.parametrize("setting", ["result_cache_ttl_seconds", "result_cache_max_size"])
+def test_negative_cache_settings_are_rejected(setting):
+    with pytest.raises(ValueError, match=setting):
+        ControlPlaneWorker(gui_enabled=False, **{setting: -1})

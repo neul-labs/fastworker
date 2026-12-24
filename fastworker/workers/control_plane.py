@@ -19,6 +19,7 @@ from fastworker.tasks.models import (
 from fastworker.tasks.result_store import SQLiteResultStore
 from fastworker.tasks.serializer import SerializationFormat, TaskSerializer
 from fastworker.utils.event_bus import EventBus
+from fastworker.utils.settings import number_setting
 from fastworker.workers.state import WorkerState
 from fastworker.workers.worker import Worker
 
@@ -77,14 +78,20 @@ class ControlPlaneWorker(Worker):
                 SerializationFormat.PICKLE if format_str == "PICKLE" else SerializationFormat.JSON
             )
 
-        subworker_management_port = subworker_management_port or int(
-            os.getenv("FASTWORKER_SUBWORKER_PORT", "5560")
+        subworker_management_port = number_setting(
+            "subworker_management_port",
+            subworker_management_port,
+            "FASTWORKER_SUBWORKER_PORT",
+            5560,
         )
-        result_cache_max_size = result_cache_max_size or int(
-            os.getenv("FASTWORKER_RESULT_CACHE_SIZE", "10000")
+        result_cache_max_size = number_setting(
+            "result_cache_max_size", result_cache_max_size, "FASTWORKER_RESULT_CACHE_SIZE", 10000
         )
-        result_cache_ttl_seconds = result_cache_ttl_seconds or int(
-            os.getenv("FASTWORKER_RESULT_CACHE_TTL", "3600")
+        result_cache_ttl_seconds = number_setting(
+            "result_cache_ttl_seconds",
+            result_cache_ttl_seconds,
+            "FASTWORKER_RESULT_CACHE_TTL",
+            3600,
         )
 
         # GUI configuration
@@ -96,12 +103,8 @@ class ControlPlaneWorker(Worker):
             )
         self.gui_enabled = gui_enabled
         self.gui_host = gui_host or os.getenv("FASTWORKER_GUI_HOST", "127.0.0.1")
-        self.gui_port = gui_port or int(os.getenv("FASTWORKER_GUI_PORT", "8080"))
+        self.gui_port = number_setting("gui_port", gui_port, "FASTWORKER_GUI_PORT", 8080)
         self._management_server: Optional["ManagementServer"] = None
-
-        # Parse concurrency from env if not provided
-        if concurrency is None:
-            concurrency = int(os.getenv("FASTWORKER_WORKER_CONCURRENCY", "1"))
 
         # Initialize base worker
         super().__init__(

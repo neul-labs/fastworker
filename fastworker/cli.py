@@ -74,7 +74,7 @@ def start_worker(args):
         worker_id=args.worker_id,
         base_address=args.base_address,
         discovery_address=args.discovery_address,
-        concurrency=args.concurrency or 1,
+        concurrency=args.concurrency,
     )
 
     print(f"Starting worker {args.worker_id}")

@@ -95,3 +95,12 @@ def test_task_registry_operations():
     # Test listing tasks
     tasks = task_registry.list_tasks()
     assert "sample_task" in tasks
+
+
+def test_concurrency_must_be_at_least_one(monkeypatch):
+    monkeypatch.setenv("FASTWORKER_WORKER_CONCURRENCY", "4")
+    for bad in (0, -1):
+        with pytest.raises(ValueError, match="concurrency"):
+            Worker("w", concurrency=bad)
+    assert Worker("w", concurrency=2).concurrency == 2
+    assert Worker("w").concurrency == 4
