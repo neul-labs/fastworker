@@ -90,7 +90,7 @@ fastworker control-plane --task-modules mytasks
 - **Task Callbacks** — Real-time notifications when tasks complete.
 - **OpenTelemetry** — Optional distributed tracing and metrics.
 
-FastWorker is designed for moderate-scale Python applications (1K-10K tasks/min). For extreme scale or complex workflows, see [Limitations & Scope](documentation/docs/limitations.md).
+FastWorker is designed for moderate-scale Python applications (1K-10K tasks/min). For extreme scale or complex workflows, see [Limitations & Scope](documentation/docs/reference/limitations.md).
 
 ## Quick Start
 
@@ -351,13 +351,13 @@ uv run ruff check .
 - [Architecture](documentation/docs/concepts/architecture.md)
 - [FastAPI Integration](documentation/docs/integration/fastapi.md)
 - [Periodic & Cron Tasks](documentation/docs/guide/periodic-tasks.md)
-- [Management GUI](documentation/docs/gui.md)
+- [Management GUI](documentation/docs/guide/gui.md)
 - [Extending FastWorker](documentation/docs/advanced/extending.md)
 - [Internals](documentation/docs/advanced/internals.md)
 - [Benchmarks](documentation/docs/reference/benchmarks.md)
-- [API Reference](documentation/docs/api.md)
-- [Telemetry](documentation/docs/telemetry.md)
-- [Limitations & Scope](documentation/docs/limitations.md)
+- [API Reference](documentation/docs/reference/api.md)
+- [Telemetry](documentation/docs/advanced/telemetry.md)
+- [Limitations & Scope](documentation/docs/reference/limitations.md)
 
 ## License
 
