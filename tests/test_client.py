@@ -1,6 +1,7 @@
 """Test cases for FastWorker Client."""
 
-from unittest.mock import patch
+import asyncio
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -100,3 +101,72 @@ async def test_custom_client_settings():
     assert client.discovery_address == "tcp://127.0.0.1:6000"
     assert client.timeout == 60
     assert client.retries == 5
+
+
+class FakeDiscoveryBus:
+    """Stand-in for the discovery bus that records start/close."""
+
+    def __init__(self):
+        self.started = False
+        self.closed = False
+
+    async def start(self):
+        self.started = True
+
+    def close(self):
+        self.closed = True
+
+
+def _client_with_fake_bus():
+    client = Client()
+    bus = FakeDiscoveryBus()
+    client.discovery_bus = bus
+    return client, bus
+
+
+@pytest.mark.asyncio
+async def test_client_async_context_manager():
+    """`async with Client()` starts the client and stops it on exit."""
+    client, bus = _client_with_fake_bus()
+    real_sleep = asyncio.sleep
+
+    with (
+        patch.object(Client, "_listen_for_workers", new=AsyncMock()),
+        patch(
+            "fastworker.clients.client.asyncio.sleep",
+            side_effect=lambda _: real_sleep(0.01),
+        ),
+    ):
+        async with client as entered:
+            assert entered is client
+            assert client.running
+            assert bus.started
+            assert not bus.closed
+        # Let the cancelled background task finish before the loop closes.
+        await real_sleep(0.05)
+
+    assert not client.running
+    assert bus.closed
+
+
+@pytest.mark.asyncio
+async def test_client_async_context_manager_stops_on_error():
+    """The client is stopped even when the `async with` body raises."""
+    client, bus = _client_with_fake_bus()
+    real_sleep = asyncio.sleep
+
+    with (
+        patch.object(Client, "_listen_for_workers", new=AsyncMock()),
+        patch(
+            "fastworker.clients.client.asyncio.sleep",
+            side_effect=lambda _: real_sleep(0.01),
+        ),
+        pytest.raises(RuntimeError, match="boom"),
+    ):
+        async with client:
+            assert client.running
+            raise RuntimeError("boom")
+
+    await real_sleep(0.05)
+    assert not client.running
+    assert bus.closed

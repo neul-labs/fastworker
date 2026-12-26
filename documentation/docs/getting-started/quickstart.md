@@ -64,22 +64,18 @@ from fastworker import Client
 import asyncio
 
 async def main():
-    client = Client()
-    await client.start()
+    async with Client() as client:
+        # Non-blocking submission
+        task_id = await client.delay("add", 5, 3)
+        print(f"Task ID: {task_id}")
 
-    # Non-blocking submission
-    task_id = await client.delay("add", 5, 3)
-    print(f"Task ID: {task_id}")
+        # Wait a moment for processing
+        await asyncio.sleep(1)
 
-    # Wait a moment for processing
-    await asyncio.sleep(1)
-
-    # Get result
-    result = await client.get_task_result(task_id)
-    if result:
-        print(f"Result: {result.result}")
-
-    client.stop()
+        # Get result
+        result = await client.get_task_result(task_id)
+        if result:
+            print(f"Result: {result.result}")
 
 asyncio.run(main())
 ```

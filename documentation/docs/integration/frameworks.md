@@ -250,10 +250,7 @@ from fastworker import Client
 import asyncio
 
 async def main():
-    client = Client()
-    await client.start()
-
-    try:
+    async with Client() as client:
         # Submit multiple tasks
         tasks = []
         for i in range(10):
@@ -269,9 +266,6 @@ async def main():
             result = await client.get_task_result(task_id)
             if result:
                 print(f"Task {task_id}: {result.result}")
-
-    finally:
-        client.stop()
 
 if __name__ == '__main__':
     asyncio.run(main())
