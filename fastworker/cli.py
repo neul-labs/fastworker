@@ -53,6 +53,15 @@ def convert_args(args_list):
     return tuple(convert_arg_type(arg) for arg in args_list)
 
 
+def _keyword_arg(item: str) -> tuple[str, object]:
+    key, separator, value = item.partition("=")
+    if not separator or not key.strip():
+        raise argparse.ArgumentTypeError("expected KEY=VALUE with a non-empty key")
+    if key in {"priority", "eta", "countdown", "task_name", "self"}:
+        raise argparse.ArgumentTypeError(f"{key!r} is reserved by Client.delay")
+    return key, convert_arg_type(value)
+
+
 def load_tasks(task_modules):
     """Load task modules."""
     for module_name in task_modules:
@@ -122,6 +131,7 @@ def submit_task(args):
                 *converted_args,
                 priority=args.priority,
                 countdown=args.countdown,
+                **dict(args.kwargs),
             )
 
             print(f"Task submitted with ID: {task_id}")
@@ -474,6 +484,14 @@ def main():
     )
     submit_parser.add_argument("--task-name", required=True, help="Task name")
     submit_parser.add_argument("--args", nargs="*", default=[], help="Task arguments")
+    submit_parser.add_argument(
+        "--kwargs",
+        nargs="+",
+        type=_keyword_arg,
+        metavar="KEY=VALUE",
+        default=[],
+        help="Task keyword arguments",
+    )
     submit_parser.add_argument(
         "--priority",
         default="normal",
