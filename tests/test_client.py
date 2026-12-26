@@ -130,11 +130,14 @@ async def test_client_async_context_manager():
     client, bus = _client_with_fake_bus()
     real_sleep = asyncio.sleep
 
+    async def short_sleep(_seconds):
+        await real_sleep(0.01)
+
     with (
         patch.object(Client, "_listen_for_workers", new=AsyncMock()),
         patch(
             "fastworker.clients.client.asyncio.sleep",
-            side_effect=lambda _: real_sleep(0.01),
+            side_effect=short_sleep,
         ),
     ):
         async with client as entered:
@@ -155,11 +158,14 @@ async def test_client_async_context_manager_stops_on_error():
     client, bus = _client_with_fake_bus()
     real_sleep = asyncio.sleep
 
+    async def short_sleep(_seconds):
+        await real_sleep(0.01)
+
     with (
         patch.object(Client, "_listen_for_workers", new=AsyncMock()),
         patch(
             "fastworker.clients.client.asyncio.sleep",
-            side_effect=lambda _: real_sleep(0.01),
+            side_effect=short_sleep,
         ),
         pytest.raises(RuntimeError, match="boom"),
     ):
