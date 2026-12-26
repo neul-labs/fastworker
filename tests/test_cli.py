@@ -188,6 +188,46 @@ def test_main_with_submit_command():
             assert mock_submit.call_args.args[0].timeout == 60.0
 
 
+def test_submit_passes_typed_kwargs(monkeypatch):
+    client = Mock(start=AsyncMock(), delay=AsyncMock(return_value="task-id"))
+    monkeypatch.setattr("fastworker.cli.Client", Mock(return_value=client))
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "fastworker",
+            "submit",
+            "--task-name",
+            "send",
+            "--non-blocking",
+            "--args",
+            "42",
+            "--kwargs",
+            "to=a@b.c",
+            "retries=3",
+            "dry=true",
+            "label=a=b",
+        ],
+    )
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        assert executor.submit(main).result() == 0
+    client.delay.assert_awaited_once_with(
+        "send", 42, priority="normal", countdown=None, to="a@b.c", retries=3, dry=True, label="a=b"
+    )
+
+
+@pytest.mark.parametrize(
+    "item", ["bad", "=x", "priority=x", "eta=x", "countdown=3", "task_name=x", "self=x"]
+)
+def test_submit_rejects_invalid_kwargs(item, monkeypatch, capsys):
+    monkeypatch.setattr(
+        "sys.argv", ["fastworker", "submit", "--task-name", "send", "--kwargs", item]
+    )
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 2
+    assert "argument --kwargs:" in capsys.readouterr().err
+
+
 def test_submit_timeout_reports_pending_task(monkeypatch, capsys):
     task_id = "pending-task"
     client = Mock(

@@ -267,6 +267,7 @@ fastworker submit --task-name add --args 5 3
 fastworker submit --task-name add --args 5 3 --non-blocking
 fastworker submit --task-name add --args 5 3 --priority critical
 fastworker submit --task-name report --args '"Q1"' --countdown 60
+fastworker submit --task-name send --kwargs to=demo@example.org retries=3 dry=true
 
 # List tasks
 fastworker list --task-modules mytasks
