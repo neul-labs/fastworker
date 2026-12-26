@@ -517,6 +517,15 @@ class Client:
             self._task_processor_task.cancel()
         self.discovery_bus.close()
 
+    async def __aenter__(self) -> "Client":
+        """Start the client, for use as ``async with Client() as client:``."""
+        await self.start()
+        return self
+
+    async def __aexit__(self, exc_type, exc_value, traceback) -> None:
+        """Stop the client when leaving an ``async with`` block."""
+        self.stop()
+
     async def get_task_result(self, task_id: str) -> Optional[TaskResult]:
         """Query task result from control plane."""
         if not self.workers:
