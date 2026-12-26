@@ -116,7 +116,28 @@ def submit_task(args):
         try:
             await client.start()
 
-            # Use delay() for non-blocking submission (now async)
+            if args.non_blocking:
+                # Return only once the control plane has the task: it is lost if we exit sooner
+                client.timeout = args.timeout
+                try:
+                    task_id = await client.enqueue(
+                        args.task_name,
+                        *converted_args,
+                        priority=args.priority,
+                        countdown=args.countdown,
+                    )
+                except asyncio.TimeoutError:
+                    print(f"Error: no control plane accepted the task within {args.timeout}s")
+                    return 1
+                except Exception as e:
+                    print(f"Error: could not submit the task: {e}")
+                    return 1
+
+                print(f"Task submitted with ID: {task_id}")
+                print(f"Task ID: {task_id}")
+                return 0
+
+            # Use delay() so that the wait below can time out
             task_id = await client.delay(
                 args.task_name,
                 *converted_args,
@@ -126,12 +147,6 @@ def submit_task(args):
 
             print(f"Task submitted with ID: {task_id}")
 
-            # If non-blocking mode, just return the task ID
-            if args.non_blocking:
-                print(f"Task ID: {task_id}")
-                return 0
-
-            # Otherwise, wait for result (blocking mode)
             print("Waiting for result...")
 
             # Poll for result (with timeout)
@@ -156,7 +171,7 @@ def submit_task(args):
     result = asyncio.run(submit())
 
     if args.non_blocking:
-        return 0
+        return result
 
     # Blocking mode: only a successful result exits 0. FAILURE, CANCELLED
     # and the timeout result exit 1.
@@ -484,7 +499,7 @@ def main():
     submit_parser.add_argument(
         "--non-blocking",
         action="store_true",
-        help="Submit task and return immediately with task ID (non-blocking)",
+        help="Return the task ID once the control plane has accepted the task",
     )
     submit_parser.add_argument(
         "--countdown",
@@ -497,7 +512,8 @@ def main():
         type=_positive_timeout,
         default=60.0,
         metavar="SECONDS",
-        help="Maximum wait for a result in blocking mode (default: 60 seconds)",
+        help="Maximum wait for a result, or for the control plane to accept the task "
+        "with --non-blocking (default: 60 seconds)",
     )
     submit_parser.set_defaults(func=submit_task)
 

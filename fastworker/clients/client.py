@@ -142,6 +142,24 @@ class Client:
                 logger.error(f"Error processing pending tasks: {e}")
                 await asyncio.sleep(0.1)
 
+    @staticmethod
+    def _priority_address(worker_address: str, priority: TaskPriority) -> str:
+        """Address that a worker listens on for tasks of the given priority."""
+        parsed = urlparse(worker_address)
+        host = parsed.hostname or "127.0.0.1"
+        base_port = parsed.port or 5555
+        scheme = parsed.scheme or "tcp"
+
+        # Map priority to port offset
+        priority_ports = {
+            "critical": base_port,
+            "high": base_port + 1,
+            "normal": base_port + 2,
+            "low": base_port + 3,
+        }
+
+        return f"{scheme}://{host}:{priority_ports[priority.value]}"
+
     async def _submit_task_internal(self, task: Task) -> TaskResult:
         """Internal method to submit a task to workers."""
         # If no workers available, queue the task
@@ -163,21 +181,7 @@ class Client:
         # Use the first available worker
         worker_id, worker_address = next(iter(self.workers))
 
-        # Parse worker address and create priority-specific address
-        parsed = urlparse(worker_address)
-        host = parsed.hostname or "127.0.0.1"
-        base_port = parsed.port or 5555
-        scheme = parsed.scheme or "tcp"
-
-        # Map priority to port offset
-        priority_ports = {
-            "critical": base_port,
-            "high": base_port + 1,
-            "normal": base_port + 2,
-            "low": base_port + 3,
-        }
-
-        priority_address = f"{scheme}://{host}:{priority_ports[task.priority.value]}"
+        priority_address = self._priority_address(worker_address, task.priority)
 
         # Try to submit task with retries
         for attempt in range(self.retries + 1):
@@ -310,6 +314,58 @@ class Client:
 
         asyncio.create_task(self._submit_task_internal_with_error_handling(task))
         return task.id
+
+    async def enqueue(
+        self,
+        task_name: str,
+        *args,
+        priority: TaskPriority = TaskPriority.NORMAL,
+        eta: Optional[Any] = None,
+        countdown: Optional[float] = None,
+        **kwargs,
+    ) -> str:
+        """Hand a task to the control plane and return its ID, without waiting for the result.
+
+        Unlike delay(), this returns only once the control plane has accepted the task, so
+        the caller may exit straight away. The result stays on the control plane; read it
+        with get_task_result().
+
+        Args:
+            eta: Absolute time (datetime) when the task should execute.
+            countdown: Seconds from now to delay execution.
+
+        Raises:
+            asyncio.TimeoutError: No control plane accepted the task within the client's
+                timeout. It is not sent again, so that it cannot run twice.
+        """
+        from datetime import datetime, timedelta
+
+        if countdown is not None:
+            eta = datetime.now() + timedelta(seconds=countdown)
+
+        task = Task(name=task_name, args=args, kwargs=kwargs, priority=priority, eta=eta)
+        await asyncio.wait_for(self._enqueue_internal(task), timeout=self.timeout)
+        record_task_metric("submitted", task_name, priority=task.priority.value)
+        return task.id
+
+    async def _enqueue_internal(self, task: Task) -> None:
+        """Wait for a control plane, send it the task and wait for its acknowledgement."""
+        while not self.workers:
+            await asyncio.sleep(0.1)
+
+        _, worker_address = next(iter(self.workers))
+        requester = ReqRepPattern(
+            self._priority_address(worker_address, task.priority), is_server=False
+        )
+        await requester.start()
+        try:
+            message = {"action": "enqueue", "task": task.model_dump()}
+            await requester.send(TaskSerializer.serialize(message, self.serialization_format))
+            reply = TaskSerializer.deserialize(await requester.recv(), self.serialization_format)
+            if not reply.get("accepted"):
+                raise RuntimeError(f"Control plane did not accept task {task.id}: {reply}")
+        finally:
+            requester.close()
 
     async def _submit_task_internal_with_error_handling(self, task: Task):
         """Wrapper to handle errors in task submission."""
