@@ -100,3 +100,22 @@ async def test_custom_client_settings():
     assert client.discovery_address == "tcp://127.0.0.1:6000"
     assert client.timeout == 60
     assert client.retries == 5
+
+
+def test_explicit_zero_is_respected(monkeypatch):
+    """0 is a value, not "use the default"."""
+    monkeypatch.setenv("FASTWORKER_RETRIES", "7")
+    monkeypatch.setenv("FASTWORKER_TIMEOUT", "70")
+    client = Client(retries=0, timeout=0)
+    assert (client.retries, client.timeout) == (0, 0)
+    client = Client()
+    assert (client.retries, client.timeout) == (7, 70)
+
+
+@pytest.mark.parametrize("setting", ["retries", "timeout"])
+def test_negative_settings_are_rejected(monkeypatch, setting):
+    with pytest.raises(ValueError, match=setting):
+        Client(**{setting: -1})
+    monkeypatch.setenv(f"FASTWORKER_{setting.upper()}", "-1")
+    with pytest.raises(ValueError, match=setting):
+        Client()

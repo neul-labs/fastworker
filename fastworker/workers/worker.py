@@ -2,9 +2,9 @@
 
 import asyncio
 import logging
-import os
 import signal
 from datetime import datetime
+from typing import Optional
 from urllib.parse import urlparse
 
 from fastworker.patterns.nng_patterns import (
@@ -22,6 +22,7 @@ from fastworker.tasks.registry import task_registry
 from fastworker.tasks.serializer import SerializationFormat, TaskSerializer
 from fastworker.telemetry.metrics import record_task_metric
 from fastworker.telemetry.tracer import trace_operation
+from fastworker.utils.settings import number_setting
 from fastworker.workers.state import WorkerState, WorkerStateMachine
 
 logger = logging.getLogger(__name__)
@@ -43,7 +44,7 @@ class Worker:
         serialization_format: SerializationFormat = SerializationFormat.JSON,
         task_timeout: float = DEFAULT_TASK_TIMEOUT,
         shutdown_timeout: float = DEFAULT_SHUTDOWN_TIMEOUT,
-        concurrency: int = 1,
+        concurrency: Optional[int] = None,
     ):
         self.worker_id = worker_id
         self.base_address = base_address
@@ -51,7 +52,9 @@ class Worker:
         self.serialization_format = serialization_format
         self.task_timeout = task_timeout
         self.shutdown_timeout = shutdown_timeout
-        self.concurrency = concurrency or int(os.getenv("FASTWORKER_WORKER_CONCURRENCY", "1"))
+        self.concurrency = number_setting(
+            "concurrency", concurrency, "FASTWORKER_WORKER_CONCURRENCY", 1, minimum=1
+        )
         self.shutdown_event = asyncio.Event()
 
         # Worker lifecycle state machine
