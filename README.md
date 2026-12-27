@@ -128,6 +128,7 @@ Submit tasks:
 fastworker submit --task-name add --args 5 3
 fastworker submit --task-name add --args 5 3 --timeout 120
 fastworker submit --task-name add --args 10 20 --non-blocking
+fastworker submit --task-name send_email --kwargs to=a@b.c subject=hello retries=3
 ```
 
 ## FastAPI Integration (v0.3.0)

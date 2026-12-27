@@ -99,6 +99,27 @@ def _positive_timeout(value: str) -> float:
     return seconds
 
 
+
+class _KwargsAction(argparse.Action):
+    """Parse repeated KEY=VALUE items into a dict, rejecting reserved names."""
+
+    RESERVED = {"priority", "eta", "countdown"}
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        result = dict(getattr(namespace, self.dest, None) or {})
+        for item in values:
+            if "=" not in item:
+                parser.error(f"invalid --kwargs item {item!r}: expected KEY=VALUE")
+            key, value = item.split("=", 1)
+            key = key.strip()
+            if not key:
+                parser.error(f"invalid --kwargs item {item!r}: empty key")
+            if key in self.RESERVED:
+                parser.error(f"--kwargs {key!r} is reserved by delay(); pass it via the dedicated options")
+            result[key] = convert_arg_type(value)
+        setattr(namespace, self.dest, result)
+
+
 def submit_task(args):
     """Submit a task."""
     # Load task modules
@@ -117,11 +138,13 @@ def submit_task(args):
             await client.start()
 
             # Use delay() for non-blocking submission (now async)
+            task_kwargs = getattr(args, "kwargs", None) or {}
             task_id = await client.delay(
                 args.task_name,
                 *converted_args,
                 priority=args.priority,
                 countdown=args.countdown,
+                **task_kwargs,
             )
 
             print(f"Task submitted with ID: {task_id}")
@@ -474,6 +497,14 @@ def main():
     )
     submit_parser.add_argument("--task-name", required=True, help="Task name")
     submit_parser.add_argument("--args", nargs="*", default=[], help="Task arguments")
+    submit_parser.add_argument(
+        "--kwargs",
+        nargs="+",
+        action=_KwargsAction,
+        default={},
+        metavar="KEY=VALUE",
+        help="Task keyword arguments",
+    )
     submit_parser.add_argument(
         "--priority",
         default="normal",

@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- `fastworker submit --kwargs KEY=VALUE` passes keyword arguments to the task.
 - Optional SQLite result store for the control plane, so results survive a restart ([#43](https://github.com/neul-labs/fastworker/pull/43)).
 - `fastworker health` for liveness probes ([#24](https://github.com/neul-labs/fastworker/pull/24)).
 - A timeout option for blocking task submission ([#18](https://github.com/neul-labs/fastworker/pull/18)).

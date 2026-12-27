@@ -546,3 +546,30 @@ def test_get_task_status_exception_propagates(mock_client_class):
         get_task_status(_cli_args())
 
     mock_client.stop.assert_called_once_with()
+
+
+
+def test_submit_kwargs_parsing():
+    import argparse
+
+    from fastworker.cli import _KwargsAction
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--kwargs", nargs="+", action=_KwargsAction, default={})
+    args = parser.parse_args(["--kwargs", "to=a@b.c", "retries=3", "dry=true"])
+    assert args.kwargs == {"to": "a@b.c", "retries": 3, "dry": True}
+
+
+def test_submit_kwargs_rejects_malformed_and_reserved():
+    import argparse
+
+    import pytest
+
+    from fastworker.cli import _KwargsAction
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--kwargs", nargs="+", action=_KwargsAction, default={})
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--kwargs", "novalue"])
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--kwargs", "priority=high"])
