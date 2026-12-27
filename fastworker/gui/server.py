@@ -1,5 +1,6 @@
 """HTTP Management Server for FastWorker Control Plane GUI."""
 
+import asyncio
 import json
 import logging
 import os
@@ -219,7 +220,28 @@ class ManagementRequestHandler(SimpleHTTPRequestHandler):
             self._send_error_response("Control plane not available", 503)
             return
 
-        cancelled = cp._handle_cancel(task_id) if hasattr(cp, "_handle_cancel") else False
+        # This handler runs on the GUI HTTP thread, while
+        # cp._handle_cancel is a coroutine that must run on the control
+        # plane's event loop. Calling it directly only creates a
+        # coroutine object (truthy, never awaited), so schedule it on
+        # that loop and answer from the real return value.
+        loop = getattr(cp, "_loop", None)
+        if loop is None or loop.is_closed():
+            self._send_error_response("Control plane event loop not available", 503)
+            return
+
+        future = asyncio.run_coroutine_threadsafe(cp._handle_cancel(task_id), loop)
+        try:
+            cancelled = future.result(timeout=5)
+        except TimeoutError:
+            future.cancel()
+            self._send_error_response("Timed out waiting for control plane", 503)
+            return
+        except Exception:
+            logger.exception("Failed to cancel task %s", task_id)
+            self._send_error_response("Failed to cancel task", 503)
+            return
+
         if cancelled:
             self._send_json_response({"task_id": task_id, "cancelled": True})
         else:

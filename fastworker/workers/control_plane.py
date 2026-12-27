@@ -204,6 +204,10 @@ class ControlPlaneWorker(Worker):
     async def start(self):
         """Start the control plane worker."""
         logger.info(f"Starting control plane worker {self.worker_id}")
+        # Recorded for cross-thread callers (the GUI HTTP thread), which
+        # must schedule coroutines such as _handle_cancel on this loop
+        # instead of calling them directly.
+        self._loop = asyncio.get_running_loop()
 
         if not await self.lifecycle.start():
             logger.error(f"Control plane {self.worker_id} failed to transition from INIT")
