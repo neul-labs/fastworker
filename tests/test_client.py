@@ -129,3 +129,62 @@ async def test_client_tracks_tasks_and_cancels_listener(monkeypatch):
     client._listener_task = asyncio.create_task(sleeper())
     client.stop()
     assert client._listener_task.cancelled() or client._listener_task.cancelling()
+
+
+@pytest.mark.asyncio
+async def test_start_returns_when_first_worker_announces(monkeypatch):
+    import asyncio
+    import time
+
+    from fastworker.clients.client import Client
+
+    class FakeBus:
+        def __init__(self):
+            self.sent = False
+
+        async def start(self):
+            pass
+
+        async def recv(self):
+            await asyncio.sleep(0.05)
+            self.sent = True
+            return b"WORKER_ANNOUNCE:cp:tcp://127.0.0.1:5555"
+
+        def close(self):
+            pass
+
+    client = Client()
+    client.discovery_bus = FakeBus()
+    start_time = time.perf_counter()
+    await client.start()
+    elapsed = time.perf_counter() - start_time
+    client.stop()
+    assert elapsed < 1.0
+    assert ("cp", "tcp://127.0.0.1:5555") in client.workers
+
+
+@pytest.mark.asyncio
+async def test_start_with_zero_wait_returns_immediately():
+    import time
+
+    from fastworker.clients.client import Client
+
+    class SilentBus:
+        async def start(self):
+            pass
+
+        async def recv(self):
+            import asyncio
+
+            await asyncio.sleep(10)
+
+        def close(self):
+            pass
+
+    client = Client()
+    client.discovery_bus = SilentBus()
+    start_time = time.perf_counter()
+    await client.start(wait_for_workers=0)
+    elapsed = time.perf_counter() - start_time
+    client.stop()
+    assert elapsed < 0.2

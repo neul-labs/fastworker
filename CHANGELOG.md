@@ -14,6 +14,7 @@
 - Cancelled tasks get a `CANCELLED` result and a `task.cancelled` event ([#68](https://github.com/neul-labs/fastworker/pull/68)).
 
 ### Changed
+- `Client.start()` now waits for the first discovered worker (timeout via `FASTWORKER_DISCOVERY_TIMEOUT`) instead of a fixed 2-second sleep.
 - The README warns against PICKLE serialization with untrusted input ([#42](https://github.com/neul-labs/fastworker/pull/42)).
 - CI audits dependencies for vulnerabilities and licences ([#23](https://github.com/neul-labs/fastworker/pull/23)), and runs the discovery and FastAPI integration tests ([#32](https://github.com/neul-labs/fastworker/pull/32), [#35](https://github.com/neul-labs/fastworker/pull/35)).
 
