@@ -152,3 +152,68 @@ def test_send_error_response():
     h.send_error_response("something broke", 503)
     assert h._status == 503
     assert h._response_data["error"] == "something broke"
+
+
+def _cancel_handler(control_plane):
+    """A real ManagementRequestHandler with its responses captured."""
+    from fastworker.gui.server import ManagementRequestHandler
+
+    handler = ManagementRequestHandler.__new__(ManagementRequestHandler)
+    handler.control_plane = control_plane
+    responses = []
+    handler._send_json_response = lambda data, status=200: responses.append((status, data))
+    handler._send_error_response = lambda message, status=400: responses.append(
+        (status, {"error": message})
+    )
+    return handler, responses
+
+
+def test_cancel_endpoint_runs_on_control_plane_loop():
+    """The GUI cancel handler must await _handle_cancel on the CP loop.
+
+    Regression test: the handler used to call the async _handle_cancel
+    directly from the HTTP thread, so it always reported success and
+    nothing was cancelled.
+    """
+    import asyncio
+    import gc
+    import threading
+    import warnings
+
+    from fastworker.tasks.models import Task, TaskPriority
+    from fastworker.workers.control_plane import ControlPlaneWorker
+
+    loop = asyncio.new_event_loop()
+    loop_thread = threading.Thread(target=loop.run_forever, daemon=True)
+    loop_thread.start()
+    try:
+        cp = ControlPlaneWorker(gui_enabled=False)
+        cp._loop = loop
+        task = Task(name="add", args=(2, 3))
+        cp.task_queue[TaskPriority.NORMAL].append(task)
+
+        handler, responses = _cancel_handler(cp)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            handler._handle_cancel(task.id)
+            handler._handle_cancel("no-such-task")
+            gc.collect()
+        assert not [w for w in caught if "never awaited" in str(w.message)]
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        loop_thread.join(timeout=5)
+        loop.close()
+
+    assert responses[0] == (200, {"task_id": task.id, "cancelled": True})
+    assert len(cp.task_queue[TaskPriority.NORMAL]) == 0
+    assert responses[1][0] == 404
+
+
+def test_cancel_endpoint_without_control_plane_loop():
+    """No running control plane loop means 503, not a fake success."""
+    from fastworker.workers.control_plane import ControlPlaneWorker
+
+    cp = ControlPlaneWorker(gui_enabled=False)
+    handler, responses = _cancel_handler(cp)
+    handler._handle_cancel("some-task")
+    assert responses[0][0] == 503
