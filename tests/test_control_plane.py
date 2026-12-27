@@ -462,3 +462,36 @@ async def test_cancel_stores_result_and_emits_event(control_plane, place):
     assert event["name"] == "task.cancelled"
     assert event["data"]["task_id"] == task.id
     assert control_plane._get_result(task.id).status == TaskStatus.CANCELLED
+
+
+@pytest.mark.asyncio
+async def test_periodic_task_can_be_cancelled(control_plane):
+    from fastworker.tasks.registry import task_registry
+
+    async def slow_body():
+        await asyncio.sleep(0.05)
+        return "ok"
+
+    task_registry.register(slow_body, name="slow_periodic")
+    task = Task(name="slow_periodic")
+    task._cancel_event = None
+    control_plane._cancel_events[task.id] = asyncio.Event()
+    control_plane._cancel_events.pop(task.id)
+    from fastworker.tasks.schedules import ScheduleConfig
+
+    meta = {
+        "is_periodic": True,
+        "schedule_config": ScheduleConfig(repeat_interval=60),
+        "times_run": 0,
+        "task_name": "slow_periodic",
+    }
+
+    runner = asyncio.create_task(
+        control_plane._execute_periodic(task, "slow_periodic", meta, datetime.now())
+    )
+    await asyncio.sleep(0.01)
+    await control_plane._handle_cancel(task.id)
+    await runner
+    result = control_plane._get_result(task.id)
+    assert result is not None
+    assert result.status == TaskStatus.CANCELLED
