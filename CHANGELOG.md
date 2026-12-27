@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- [LangGraph example](fastworker/examples/langgraph_example.py) for submitting and polling a background task with FastAPI ([#88](https://github.com/neul-labs/fastworker/issues/88)).
 - Optional SQLite result store for the control plane, so results survive a restart ([#43](https://github.com/neul-labs/fastworker/pull/43)).
 - `fastworker health` for liveness probes ([#24](https://github.com/neul-labs/fastworker/pull/24)).
 - A timeout option for blocking task submission ([#18](https://github.com/neul-labs/fastworker/pull/18)).
