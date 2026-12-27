@@ -1,11 +1,12 @@
 """Test cases for FastWorker Client."""
 
+import asyncio
 from unittest.mock import patch
 
 import pytest
 
 from fastworker.clients.client import Client
-from fastworker.tasks.models import TaskPriority, TaskStatus
+from fastworker.tasks.models import Task, TaskPriority, TaskStatus
 
 
 @pytest.mark.asyncio
@@ -100,3 +101,46 @@ async def test_custom_client_settings():
     assert client.discovery_address == "tcp://127.0.0.1:6000"
     assert client.timeout == 60
     assert client.retries == 5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["delay", "delay_with_callback", "pending"])
+async def test_background_submissions_are_referenced_until_done(method):
+    """asyncio keeps only weak references to tasks, so the client must hold them."""
+    client = Client()
+    release = asyncio.Event()
+
+    async def submit(task):
+        await release.wait()
+
+    client._submit_task_internal = submit
+    if method == "delay":
+        await client.delay("test_task")
+    elif method == "delay_with_callback":
+        await client.delay_with_callback("test_task", "tcp://127.0.0.1:6000")
+    else:
+        client.running = True
+        client.workers.add(("worker1", "tcp://127.0.0.1:5555"))
+        client.pending_tasks.append(Task(name="test_task"))
+        processor = asyncio.create_task(client._process_pending_tasks())
+        await asyncio.sleep(0.05)
+        processor.cancel()
+
+    (submission,) = client._submission_tasks
+    assert not submission.done()
+    release.set()
+    await submission
+    await asyncio.sleep(0)
+    assert not client._submission_tasks
+
+
+@pytest.mark.asyncio
+async def test_stop_cancels_the_discovery_listener():
+    client = Client()
+    with patch("fastworker.clients.client.BusPattern.recv", new=asyncio.Event().wait):
+        await client.start()
+        listener = client._listener_task
+        assert not listener.done()
+        client.stop()
+        await asyncio.wait([listener], timeout=1)
+    assert listener.cancelled()

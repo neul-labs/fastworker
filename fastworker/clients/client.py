@@ -4,7 +4,7 @@ import asyncio
 import logging
 import os
 from collections import deque
-from typing import Any, Dict, Optional
+from typing import Any, Coroutine, Dict, Optional
 from urllib.parse import urlparse
 
 from fastworker.patterns.nng_patterns import (
@@ -70,8 +70,11 @@ class Client:
         # Task results storage (task_id -> TaskResult)
         self.task_results: Dict[str, TaskResult] = {}
 
-        # Background task processor
-        self._task_processor_task = None
+        # Background tasks. asyncio keeps only weak references to tasks, so they are
+        # stored here to stop them being garbage-collected before they finish.
+        self._listener_task: Optional[asyncio.Task] = None
+        self._task_processor_task: Optional[asyncio.Task] = None
+        self._submission_tasks: set[asyncio.Task] = set()
 
     async def start(self):
         """Start the client with built-in service discovery."""
@@ -82,7 +85,7 @@ class Client:
         self.running = True
 
         # Start listening for worker announcements
-        asyncio.create_task(self._listen_for_workers())
+        self._listener_task = asyncio.create_task(self._listen_for_workers())
 
         # Start background task processor
         self._task_processor_task = asyncio.create_task(self._process_pending_tasks())
@@ -134,13 +137,19 @@ class Client:
                 if self.workers and self.pending_tasks:
                     task = self.pending_tasks.popleft()
                     # Submit task in background (don't await, fire and forget)
-                    asyncio.create_task(self._submit_task_internal(task))
+                    self._submit_in_background(self._submit_task_internal(task))
                 else:
                     # Wait a bit before checking again
                     await asyncio.sleep(0.1)
             except Exception as e:
                 logger.error(f"Error processing pending tasks: {e}")
                 await asyncio.sleep(0.1)
+
+    def _submit_in_background(self, submission: Coroutine[Any, Any, Any]) -> None:
+        """Run a submission without waiting for it, keeping a reference until it is done."""
+        task = asyncio.create_task(submission)
+        self._submission_tasks.add(task)
+        task.add_done_callback(self._submission_tasks.discard)
 
     async def _submit_task_internal(self, task: Task) -> TaskResult:
         """Internal method to submit a task to workers."""
@@ -308,7 +317,7 @@ class Client:
             )
             self.task_results[task.id] = result
 
-        asyncio.create_task(self._submit_task_internal_with_error_handling(task))
+        self._submit_in_background(self._submit_task_internal_with_error_handling(task))
         return task.id
 
     async def _submit_task_internal_with_error_handling(self, task: Task):
@@ -375,7 +384,7 @@ class Client:
         self.task_results[task.id] = result
 
         # Submit task in background (non-blocking)
-        asyncio.create_task(self._submit_task_internal_with_error_handling(task))
+        self._submit_in_background(self._submit_task_internal_with_error_handling(task))
 
         # Return task ID immediately
         return task.id
@@ -513,6 +522,8 @@ class Client:
         """Stop the client."""
         logger.info("Stopping client")
         self.running = False
+        if self._listener_task:
+            self._listener_task.cancel()
         if self._task_processor_task:
             self._task_processor_task.cancel()
         self.discovery_bus.close()
