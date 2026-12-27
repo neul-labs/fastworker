@@ -82,7 +82,7 @@ class Client:
         self.running = True
 
         # Start listening for worker announcements
-        asyncio.create_task(self._listen_for_workers())
+        self._listener_task = asyncio.create_task(self._listen_for_workers())
 
         # Start background task processor
         self._task_processor_task = asyncio.create_task(self._process_pending_tasks())
@@ -134,7 +134,7 @@ class Client:
                 if self.workers and self.pending_tasks:
                     task = self.pending_tasks.popleft()
                     # Submit task in background (don't await, fire and forget)
-                    asyncio.create_task(self._submit_task_internal(task))
+                    self._track_task(self._submit_task_internal(task))
                 else:
                     # Wait a bit before checking again
                     await asyncio.sleep(0.1)
@@ -308,7 +308,7 @@ class Client:
             )
             self.task_results[task.id] = result
 
-        asyncio.create_task(self._submit_task_internal_with_error_handling(task))
+        self._track_task(self._submit_task_internal_with_error_handling(task))
         return task.id
 
     async def _submit_task_internal_with_error_handling(self, task: Task):
@@ -375,7 +375,7 @@ class Client:
         self.task_results[task.id] = result
 
         # Submit task in background (non-blocking)
-        asyncio.create_task(self._submit_task_internal_with_error_handling(task))
+        self._track_task(self._submit_task_internal_with_error_handling(task))
 
         # Return task ID immediately
         return task.id
@@ -509,12 +509,23 @@ class Client:
             logger.error(f"Error cancelling task {task_id}: {e}")
             return False
 
+    def _track_task(self, coro):
+        task = asyncio.create_task(coro)
+        if not hasattr(self, "_background_tasks"):
+            self._background_tasks = set()
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+        return task
+
     def stop(self):
         """Stop the client."""
         logger.info("Stopping client")
         self.running = False
         if self._task_processor_task:
             self._task_processor_task.cancel()
+        listener = getattr(self, "_listener_task", None)
+        if listener is not None:
+            listener.cancel()
         self.discovery_bus.close()
 
     async def get_task_result(self, task_id: str) -> Optional[TaskResult]:

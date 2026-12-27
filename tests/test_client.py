@@ -100,3 +100,32 @@ async def test_custom_client_settings():
     assert client.discovery_address == "tcp://127.0.0.1:6000"
     assert client.timeout == 60
     assert client.retries == 5
+
+
+@pytest.mark.asyncio
+async def test_client_tracks_tasks_and_cancels_listener(monkeypatch):
+    from fastworker.clients.client import Client
+
+    client = Client()
+    client.running = True
+
+    async def sleeper():
+        import asyncio
+
+        await asyncio.sleep(10)
+
+    task = client._track_task(sleeper())
+    assert task in client._background_tasks
+
+    launched = {}
+
+    async def fake_listener(self):
+        launched["listener"] = True
+
+    monkeypatch.setattr(Client, "_listen_for_workers", fake_listener)
+    monkeypatch.setattr(client, "discovery_bus", type("Bus", (), {"close": lambda self: None})(), raising=False)
+    import asyncio
+
+    client._listener_task = asyncio.create_task(sleeper())
+    client.stop()
+    assert client._listener_task.cancelled() or client._listener_task.cancelling()
