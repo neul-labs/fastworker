@@ -129,8 +129,9 @@ class SubWorker(Worker):
 
         # Set up signal handlers
         loop = asyncio.get_running_loop()
-        for sig in (signal.SIGTERM, signal.SIGINT):
-            loop.add_signal_handler(sig, self._signal_handler, sig)
+        from fastworker.utils.signals import install_signal_handlers
+
+        install_signal_handlers(loop, self._signal_handler)
 
         # Start service discovery bus
         await self.discovery_bus.start()
