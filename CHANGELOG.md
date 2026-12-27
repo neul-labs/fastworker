@@ -10,6 +10,7 @@
 ### Fixed
 - CLI commands return the handler's exit code, so failures exit non-zero ([#16](https://github.com/neul-labs/fastworker/pull/16)).
 - Cancelled tasks get a `CANCELLED` result and a `task.cancelled` event ([#68](https://github.com/neul-labs/fastworker/pull/68)).
+- `Client.cancel_task` and `Client.get_task_result` give up after the client's timeout when the control plane does not answer ([#72](https://github.com/neul-labs/fastworker/pull/72)).
 
 ### Changed
 - The README warns against PICKLE serialization with untrusted input ([#42](https://github.com/neul-labs/fastworker/pull/42)).

@@ -473,6 +473,17 @@ class Client:
 
         return task_ids
 
+    async def _exchange(self, requester: ReqRepPattern, request: Dict[str, Any]) -> Dict[str, Any]:
+        """Send a request and return the reply. Raises TimeoutError after ``self.timeout`` seconds."""
+
+        async def exchange() -> bytes:
+            # send() waits too, for as long as nothing listens on the address
+            await requester.send(TaskSerializer.serialize(request, self.serialization_format))
+            return await requester.recv()
+
+        reply = await asyncio.wait_for(exchange(), timeout=self.timeout)
+        return TaskSerializer.deserialize(reply, self.serialization_format)
+
     async def cancel_task(self, task_id: str) -> bool:
         """Cancel a task by ID. Returns True if cancellation was accepted."""
         if not self.workers:
@@ -493,10 +504,7 @@ class Client:
             await requester.start()
             try:
                 query = {"action": "cancel", "task_id": task_id}
-                query_data = TaskSerializer.serialize(query, self.serialization_format)
-                await requester.send(query_data)
-                response_data = await requester.recv()
-                response = TaskSerializer.deserialize(response_data, self.serialization_format)
+                response = await self._exchange(requester, query)
                 success = response.get("cancelled", False)
                 if success:
                     logger.info(f"Task {task_id} cancelled")
@@ -505,6 +513,9 @@ class Client:
                 return success
             finally:
                 requester.close()
+        except asyncio.TimeoutError:
+            logger.warning(f"No answer after {self.timeout}s, cannot cancel task {task_id}")
+            return False
         except Exception as e:
             logger.error(f"Error cancelling task {task_id}: {e}")
             return False
@@ -541,14 +552,7 @@ class Client:
             await requester.start()
 
             try:
-                # Send query
-                query = {"task_id": task_id}
-                query_data = TaskSerializer.serialize(query, self.serialization_format)
-                await requester.send(query_data)
-
-                # Receive response
-                response_data = await requester.recv()
-                response = TaskSerializer.deserialize(response_data, self.serialization_format)
+                response = await self._exchange(requester, {"task_id": task_id})
 
                 if response.get("found"):
                     result_dict = response.get("result")
@@ -560,6 +564,9 @@ class Client:
             finally:
                 requester.close()
 
+        except asyncio.TimeoutError:
+            logger.warning(f"No answer after {self.timeout}s, cannot query result of {task_id}")
+            return None
         except Exception as e:
             logger.error(f"Error querying result for task {task_id}: {e}")
             return None
