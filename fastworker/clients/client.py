@@ -73,6 +73,15 @@ class Client:
         # Background task processor
         self._task_processor_task = None
 
+    async def __aenter__(self):
+        """Start the client and return it for ``async with``."""
+        await self.start()
+        return self
+
+    async def __aexit__(self, *exc_info):
+        """Stop the client when leaving an ``async with`` block."""
+        self.stop()
+
     async def start(self):
         """Start the client with built-in service discovery."""
         logger.info("Starting client with built-in discovery")

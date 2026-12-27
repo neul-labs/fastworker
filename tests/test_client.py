@@ -100,3 +100,32 @@ async def test_custom_client_settings():
     assert client.discovery_address == "tcp://127.0.0.1:6000"
     assert client.timeout == 60
     assert client.retries == 5
+
+
+@pytest.mark.asyncio
+async def test_client_async_context_manager(monkeypatch):
+    from fastworker.clients.client import Client
+
+    started = {"n": 0}
+    stopped = {"n": 0}
+
+    async def fake_start(self):
+        started["n"] += 1
+
+    def fake_stop(self):
+        stopped["n"] += 1
+
+    monkeypatch.setattr(Client, "start", fake_start)
+    monkeypatch.setattr(Client, "stop", fake_stop)
+
+    async with Client() as client:
+        assert client is not None
+
+    assert started["n"] == 1
+    assert stopped["n"] == 1
+
+    with pytest.raises(RuntimeError):
+        async with Client():
+            raise RuntimeError("boom")
+    assert started["n"] == 2
+    assert stopped["n"] == 2
