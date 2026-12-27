@@ -5,7 +5,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class TaskPriority(str, Enum):
@@ -64,6 +64,13 @@ class Task(BaseModel):
     # Scheduling
     timeout: Optional[float] = None
     eta: Optional[datetime] = None
+
+    @field_validator("eta")
+    @classmethod
+    def _normalize_eta(cls, value: Optional[datetime]) -> Optional[datetime]:
+        if value is not None and value.tzinfo is not None:
+            return value.astimezone().replace(tzinfo=None)
+        return value
 
     # Routing
     assigned_worker: Optional[str] = None

@@ -132,3 +132,14 @@ def test_task_serialization():
     assert task_dict["args"] == (1, 2)
     assert task_dict["kwargs"] == {"key": "value"}
     assert task_dict["priority"] == TaskPriority.HIGH
+
+
+def test_eta_aware_is_normalized_to_naive_local():
+    from datetime import datetime, timezone
+
+    from fastworker.tasks.models import Task
+
+    aware = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    task = Task(name="x", eta=aware)
+    assert task.eta.tzinfo is None
+    assert task.eta > datetime.now()
