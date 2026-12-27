@@ -73,18 +73,30 @@ def cron_next(expression: str, from_time: datetime) -> Optional[datetime]:
     # Start from the next minute
     candidate = from_time.replace(second=0, microsecond=0) + timedelta(minutes=1)
 
-    # Search up to 2 years ahead to find a match
+    # Search up to 2 years ahead to find a match, jumping whole fields
     end = from_time + timedelta(days=730)
     while candidate <= end:
+        if candidate.month not in months:
+            if candidate.month == 12:
+                candidate = candidate.replace(
+                    year=candidate.year + 1, month=1, day=1, hour=0, minute=0
+                )
+            else:
+                candidate = candidate.replace(
+                    month=candidate.month + 1, day=1, hour=0, minute=0
+                )
+            continue
         if (
-            candidate.month in months
-            and candidate.day in days_of_month
-            and candidate.hour in hours
-            and candidate.minute in minutes
-            and candidate.weekday() in days_of_week
+            candidate.day not in days_of_month
+            or candidate.weekday() not in days_of_week
         ):
+            candidate = (candidate + timedelta(days=1)).replace(hour=0, minute=0)
+            continue
+        if candidate.hour not in hours:
+            candidate = (candidate + timedelta(hours=1)).replace(minute=0)
+            continue
+        if candidate.minute in minutes:
             return candidate
-
         candidate += timedelta(minutes=1)
 
     return None
