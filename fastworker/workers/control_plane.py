@@ -501,12 +501,7 @@ class ControlPlaneWorker(Worker):
 
                 # Control message from `fastworker health`, not a task
                 if isinstance(task_data, dict) and task_data.get("action") == "health":
-                    reply = {
-                        "status": "ok",
-                        "role": self.role,
-                        "workers": len(self.subworkers) + 1,
-                        "queue_depth": sum(len(queue) for queue in self.task_queue.values()),
-                    }
+                    reply = self._health_reply()
                     await respondent.send(
                         TaskSerializer.serialize(reply, self.serialization_format)
                     )
@@ -576,6 +571,22 @@ class ControlPlaneWorker(Worker):
             self.serialization_format,
         )
         await respondent.send(ack)
+
+
+    def _health_reply(self) -> dict:
+        active = sum(
+            1
+            for subworker in self.subworkers.values()
+            if (subworker.get("status") if isinstance(subworker, dict) else getattr(subworker, "status", None)) == "active"
+        )
+        inactive = len(self.subworkers) - active
+        return {
+            "status": "ok",
+            "role": self.role,
+            "workers": active + 1,
+            "inactive_workers": inactive,
+            "queue_depth": sum(len(queue) for queue in self.task_queue.values()),
+        }
 
     async def _process_and_respond(self, task: Task, respondent, priority: TaskPriority):
         """Process a single task and send the result back to the client."""

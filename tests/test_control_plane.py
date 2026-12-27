@@ -462,3 +462,13 @@ async def test_cancel_stores_result_and_emits_event(control_plane, place):
     assert event["name"] == "task.cancelled"
     assert event["data"]["task_id"] == task.id
     assert control_plane._get_result(task.id).status == TaskStatus.CANCELLED
+
+
+def test_health_reply_counts_only_active_subworkers(control_plane):
+    control_plane.subworkers = {
+        "a": {"status": "active"},
+        "b": {"status": "inactive"},
+    }
+    reply = control_plane._health_reply()
+    assert reply["workers"] == 2
+    assert reply["inactive_workers"] == 1
