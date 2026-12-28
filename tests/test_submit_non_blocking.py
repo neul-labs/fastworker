@@ -1,12 +1,17 @@
 """`fastworker submit --non-blocking` against a real control plane."""
 
+import json
 import os
+import re
 import socket
 import subprocess
 import sys
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
+import pynng
 import pytest
 
 TASKS = """
@@ -109,4 +114,79 @@ def test_exits_1_when_no_control_plane_is_reachable():
 
     assert done.returncode == 1
     assert "no control plane accepted the task within 1.0s" in done.stdout
+    assert "Task submitted" not in done.stdout
+
+
+@contextmanager
+def _fake_control_plane(reply):
+    """Discovery address of a control plane that answers each task with ``reply(task_id)``.
+
+    A reply of None sends no answer. Also gives the list of the task IDs it received.
+    """
+    base = _free_block(7)
+    discovery = f"tcp://127.0.0.1:{base + 6}"
+    received = []
+    stop = threading.Event()
+
+    def announce():
+        while not stop.wait(0.1):
+            bus.send(f"WORKER_ANNOUNCE:fake:tcp://127.0.0.1:{base}".encode())
+
+    def answer():
+        while not stop.is_set():
+            try:
+                task_id = json.loads(tasks.recv())["task"]["id"]
+            except pynng.Timeout:
+                continue
+            received.append(task_id)
+            if reply(task_id) is not None:
+                tasks.send(json.dumps(reply(task_id)).encode())
+
+    with (
+        pynng.Bus0(listen=discovery) as bus,
+        # Normal priority is the third port
+        pynng.Rep0(listen=f"tcp://127.0.0.1:{base + 2}", recv_timeout=100) as tasks,
+    ):
+        threads = [threading.Thread(target=announce), threading.Thread(target=answer)]
+        for thread in threads:
+            thread.start()
+        try:
+            yield discovery, received
+        finally:
+            stop.set()
+            for thread in threads:
+                thread.join()
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        lambda task_id: {"accepted": True, "task_id": "another-task"},
+        lambda task_id: {"accepted": True},
+        lambda task_id: {"accepted": False, "task_id": task_id},
+        lambda task_id: {"accepted": "no", "task_id": task_id},
+        lambda task_id: [],
+    ],
+    ids=["other-id", "no-id", "refused", "accepted-not-true", "not-an-object"],
+)
+def test_exits_1_when_the_reply_does_not_accept_this_task(reply):
+    with _fake_control_plane(reply) as (discovery, received):
+        done = _submit(discovery, "--task-name", "write_marker", "--args", "x")
+
+    assert len(received) == 1
+    assert done.returncode == 1
+    assert f"Control plane did not accept task {received[0]}" in done.stdout
+    assert "Task submitted" not in done.stdout
+
+
+def test_says_that_acceptance_is_unconfirmed_when_no_reply_arrives():
+    with _fake_control_plane(lambda task_id: None) as (discovery, received):
+        done = _submit(discovery, "--task-name", "write_marker", "--args", "x", "--timeout", "1")
+
+    assert len(received) == 1
+    assert done.returncode == 1
+    assert re.search(
+        rf"could not confirm within 1\.0s .* accepted task {received[0]}; it may already be queued",
+        done.stdout,
+    )
     assert "Task submitted" not in done.stdout

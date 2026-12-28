@@ -336,7 +336,9 @@ class Client:
 
         Raises:
             asyncio.TimeoutError: No control plane accepted the task within the client's
-                timeout. It is not sent again, so that it cannot run twice.
+                timeout. If the message says that acceptance could not be confirmed, the task
+                was sent and may be queued. It is not sent again, so that it cannot run twice.
+            RuntimeError: The control plane's reply does not accept this task.
         """
         from datetime import datetime, timedelta
 
@@ -344,12 +346,26 @@ class Client:
             eta = datetime.now() + timedelta(seconds=countdown)
 
         task = Task(name=task_name, args=args, kwargs=kwargs, priority=priority, eta=eta)
-        await asyncio.wait_for(self._enqueue_internal(task), timeout=self.timeout)
+        sending = asyncio.Event()
+        try:
+            await asyncio.wait_for(self._enqueue_internal(task, sending), timeout=self.timeout)
+        except asyncio.TimeoutError:
+            if sending.is_set():
+                message = (
+                    f"could not confirm within {self.timeout}s that the control plane accepted "
+                    f"task {task.id}; it may already be queued"
+                )
+            else:
+                message = f"no control plane accepted the task within {self.timeout}s"
+            raise asyncio.TimeoutError(message) from None
         record_task_metric("submitted", task_name, priority=task.priority.value)
         return task.id
 
-    async def _enqueue_internal(self, task: Task) -> None:
-        """Wait for a control plane, send it the task and wait for its acknowledgement."""
+    async def _enqueue_internal(self, task: Task, sending: asyncio.Event) -> None:
+        """Wait for a control plane, send it the task and wait for its acknowledgement.
+
+        Sets ``sending`` just before the task is sent: from then on it may be queued.
+        """
         while not self.workers:
             await asyncio.sleep(0.1)
 
@@ -358,11 +374,15 @@ class Client:
             self._priority_address(worker_address, task.priority), is_server=False
         )
         await requester.start()
+        # By default the socket sends an unanswered request again after a minute
+        requester.socket.resend_time = -1
         try:
             message = {"action": "enqueue", "task": task.model_dump()}
+            sending.set()
             await requester.send(TaskSerializer.serialize(message, self.serialization_format))
             reply = TaskSerializer.deserialize(await requester.recv(), self.serialization_format)
-            if not reply.get("accepted"):
+            accepted = isinstance(reply, dict) and reply.get("accepted") is True
+            if not accepted or reply.get("task_id") != task.id:
                 raise RuntimeError(f"Control plane did not accept task {task.id}: {reply}")
         finally:
             requester.close()

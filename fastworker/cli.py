@@ -126,8 +126,8 @@ def submit_task(args):
                         priority=args.priority,
                         countdown=args.countdown,
                     )
-                except asyncio.TimeoutError:
-                    print(f"Error: no control plane accepted the task within {args.timeout}s")
+                except asyncio.TimeoutError as e:
+                    print(f"Error: {e}")
                     return 1
                 except Exception as e:
                     print(f"Error: could not submit the task: {e}")
