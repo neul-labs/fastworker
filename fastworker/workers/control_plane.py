@@ -562,7 +562,9 @@ class ControlPlaneWorker(Worker):
             cancel_event = asyncio.Event()
             self._cancel_events[task.id] = cancel_event
             self.active_tasks[task.id] = task
-            exec_task = asyncio.create_task(self._process_and_respond(task, respondent, priority))
+            exec_task = asyncio.create_task(
+                self._process_and_respond(task, respondent, priority, acknowledge_schedule=False)
+            )
             self._active_tasks.add(exec_task)
             exec_task.add_done_callback(lambda t, tid=task.id: self._cleanup_task(tid))
 
@@ -577,7 +579,9 @@ class ControlPlaneWorker(Worker):
         )
         await respondent.send(ack)
 
-    async def _process_and_respond(self, task: Task, respondent, priority: TaskPriority):
+    async def _process_and_respond(
+        self, task: Task, respondent, priority: TaskPriority, *, acknowledge_schedule: bool = True
+    ):
         """Process a single task and send the result back to the client."""
         # Check if task has a future ETA — schedule it
         if task.eta and task.eta > datetime.now():
@@ -588,6 +592,11 @@ class ControlPlaneWorker(Worker):
                 f"Task {task.id} scheduled for {task.eta.isoformat()} "
                 f"(in {(task.eta - datetime.now()).total_seconds():.1f}s)"
             )
+            if acknowledge_schedule:
+                ack = TaskResult(task_id=task.id, status=TaskStatus.SCHEDULED)
+                await respondent.send(
+                    TaskSerializer.serialize(ack.model_dump(), self.serialization_format)
+                )
             return
 
         # Attach cancel event to the task object for the worker to check
@@ -607,24 +616,12 @@ class ControlPlaneWorker(Worker):
             if subworker:
                 await self._send_task_to_subworker(task, subworker, respondent)
             else:
-                result = await self._execute_task(task)
-                self._store_result(result)
+                result = await self._execute_and_record(task)
                 result_data = TaskSerializer.serialize(
                     result.model_dump(), self.serialization_format
                 )
                 await respondent.send(result_data)
                 logger.info(f"Control plane sent result for task {task.id}")
-
-                status = result.status.value
-                await self.event_bus.emit(
-                    f"task.{status}",
-                    {
-                        "task_id": task.id,
-                        "name": task.name,
-                        "status": status,
-                        "error": result.error,
-                    },
-                )
 
         except Exception as e:
             logger.error(f"Error processing task {task.id}: {e}", exc_info=True)
@@ -650,6 +647,17 @@ class ControlPlaneWorker(Worker):
                 await respondent.send(error_data)
             except Exception as send_error:
                 logger.error(f"Failed to send error for task {task.id}: {send_error}")
+
+    async def _execute_and_record(self, task: Task) -> TaskResult:
+        """Keep the outcome available even when there is no client waiting for a reply."""
+        result = await self._execute_task(task)
+        self._store_result(result)
+        status = result.status.value
+        await self.event_bus.emit(
+            f"task.{status}",
+            {"task_id": task.id, "name": task.name, "status": status, "error": result.error},
+        )
+        return result
 
     async def _process_scheduled_tasks(self):
         """Periodically move ready scheduled tasks to the regular queue.
@@ -844,16 +852,9 @@ class ControlPlaneWorker(Worker):
                     if self.task_queue[priority]:
                         task = self.task_queue[priority].popleft()
 
-                        # Decide: process locally or distribute to subworker
-                        subworker = self._select_subworker(priority)
-
-                        if subworker:
-                            # Distribute to subworker (we'll need a way to send result back)
-                            # For now, process locally
-                            asyncio.create_task(self._execute_task(task))
-                        else:
-                            # Process locally (control plane acts as worker)
-                            asyncio.create_task(self._execute_task(task))
+                        execution = asyncio.create_task(self._execute_and_record(task))
+                        self._active_tasks.add(execution)
+                        execution.add_done_callback(self._active_tasks.discard)
 
                 await asyncio.sleep(0.1)  # Small delay to avoid busy waiting
 

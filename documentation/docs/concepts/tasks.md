@@ -142,6 +142,11 @@ eta = datetime.now() + timedelta(hours=1)
 task_id = await client.delay("my_task", eta=eta)
 ```
 
+When a control plane accepts a future ETA or countdown, `submit_task` returns a
+`TaskResult` with status `SCHEDULED` immediately. Keep its `task_id` and use
+`await client.get_task_result(task_id)` to look up the final result. A lookup
+can return `None` while the task is waiting or running.
+
 ## Task Cancellation
 
 Cancel queued or running tasks:
