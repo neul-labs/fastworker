@@ -123,15 +123,11 @@ class ControlPlaneWorker(Worker):
         self.critical_respondent = ReqRepPattern(
             priority_address(base_address, "critical"), is_server=True
         )
-        self.high_respondent = ReqRepPattern(
-            priority_address(base_address, "high"), is_server=True
-        )
+        self.high_respondent = ReqRepPattern(priority_address(base_address, "high"), is_server=True)
         self.normal_respondent = ReqRepPattern(
             priority_address(base_address, "normal"), is_server=True
         )
-        self.low_respondent = ReqRepPattern(
-            priority_address(base_address, "low"), is_server=True
-        )
+        self.low_respondent = ReqRepPattern(priority_address(base_address, "low"), is_server=True)
 
         # Event bus for state transition events → GUI SSE
         self.event_bus = EventBus()
@@ -184,9 +180,7 @@ class ControlPlaneWorker(Worker):
             )
 
         # Result query endpoint (for clients to query task results)
-        self.result_query_server = ReqRepPattern(
-            result_query_address(base_address), is_server=True
-        )
+        self.result_query_server = ReqRepPattern(result_query_address(base_address), is_server=True)
 
         # Subworker management socket (for subworkers to register)
         self.subworker_registry = ReqRepPattern(

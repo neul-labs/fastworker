@@ -87,15 +87,11 @@ class SubWorker(Worker):
         self.critical_respondent = ReqRepPattern(
             priority_address(base_address, "critical"), is_server=True
         )
-        self.high_respondent = ReqRepPattern(
-            priority_address(base_address, "high"), is_server=True
-        )
+        self.high_respondent = ReqRepPattern(priority_address(base_address, "high"), is_server=True)
         self.normal_respondent = ReqRepPattern(
             priority_address(base_address, "normal"), is_server=True
         )
-        self.low_respondent = ReqRepPattern(
-            priority_address(base_address, "low"), is_server=True
-        )
+        self.low_respondent = ReqRepPattern(priority_address(base_address, "low"), is_server=True)
 
         self.control_plane_address = control_plane_address
         self.registered = False
