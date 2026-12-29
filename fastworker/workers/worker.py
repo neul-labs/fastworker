@@ -5,8 +5,8 @@ import logging
 import os
 import signal
 from datetime import datetime
-from urllib.parse import urlparse
 
+from fastworker.patterns.addresses import priority_address
 from fastworker.patterns.nng_patterns import (
     BusPattern,
     PairPattern,
@@ -63,32 +63,18 @@ class Worker:
         # Track in-flight tasks for graceful shutdown
         self._active_tasks: set[asyncio.Task] = set()
 
-        # Parse base address to extract host and port
-        parsed = urlparse(base_address)
-        host = parsed.hostname or "127.0.0.1"
-        base_port = parsed.port or 5555
-        scheme = parsed.scheme or "tcp"
-
-        # Create addresses for different priorities using different ports
-        priority_ports = {
-            "critical": base_port,
-            "high": base_port + 1,
-            "normal": base_port + 2,
-            "low": base_port + 3,
-        }
-
         # Create patterns for different priorities - workers LISTEN
         self.critical_respondent = SurveyorRespondentPattern(
-            f"{scheme}://{host}:{priority_ports['critical']}", is_surveyor=False
+            priority_address(base_address, "critical"), is_surveyor=False
         )
         self.high_respondent = SurveyorRespondentPattern(
-            f"{scheme}://{host}:{priority_ports['high']}", is_surveyor=False
+            priority_address(base_address, "high"), is_surveyor=False
         )
         self.normal_respondent = SurveyorRespondentPattern(
-            f"{scheme}://{host}:{priority_ports['normal']}", is_surveyor=False
+            priority_address(base_address, "normal"), is_surveyor=False
         )
         self.low_respondent = SurveyorRespondentPattern(
-            f"{scheme}://{host}:{priority_ports['low']}", is_surveyor=False
+            priority_address(base_address, "low"), is_surveyor=False
         )
 
         # Built-in service discovery bus

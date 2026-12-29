@@ -5,8 +5,8 @@ import logging
 import os
 from collections import deque
 from typing import Any, Dict, Optional
-from urllib.parse import urlparse
 
+from fastworker.patterns.addresses import priority_address, result_query_address
 from fastworker.patterns.nng_patterns import (
     BusPattern,
     ReqRepPattern,
@@ -163,27 +163,13 @@ class Client:
         # Use the first available worker
         worker_id, worker_address = next(iter(self.workers))
 
-        # Parse worker address and create priority-specific address
-        parsed = urlparse(worker_address)
-        host = parsed.hostname or "127.0.0.1"
-        base_port = parsed.port or 5555
-        scheme = parsed.scheme or "tcp"
-
-        # Map priority to port offset
-        priority_ports = {
-            "critical": base_port,
-            "high": base_port + 1,
-            "normal": base_port + 2,
-            "low": base_port + 3,
-        }
-
-        priority_address = f"{scheme}://{host}:{priority_ports[task.priority.value]}"
+        task_address = priority_address(worker_address, task.priority)
 
         # Try to submit task with retries
         for attempt in range(self.retries + 1):
             try:
                 # Create requester for this priority (client dials to control plane)
-                requester = ReqRepPattern(priority_address, is_server=False)
+                requester = ReqRepPattern(task_address, is_server=False)
                 await requester.start()
 
                 try:
@@ -429,17 +415,7 @@ class Client:
             return task_ids
 
         worker_id, worker_address = next(iter(self.workers))
-        parsed = urlparse(worker_address)
-        host = parsed.hostname or "127.0.0.1"
-        base_port = parsed.port or 5555
-        scheme = parsed.scheme or "tcp"
-        priority_ports = {
-            "critical": base_port,
-            "high": base_port + 1,
-            "normal": base_port + 2,
-            "low": base_port + 3,
-        }
-        priority_address = f"{scheme}://{host}:{priority_ports[default_priority.value]}"
+        task_address = priority_address(worker_address, default_priority)
 
         batch_data = {
             "action": "batch_submit",
@@ -448,7 +424,7 @@ class Client:
 
         for attempt in range(self.retries + 1):
             try:
-                requester = ReqRepPattern(priority_address, is_server=False)
+                requester = ReqRepPattern(task_address, is_server=False)
                 await requester.start()
                 try:
                     serialized = TaskSerializer.serialize(batch_data, self.serialization_format)
@@ -480,16 +456,10 @@ class Client:
             return False
 
         worker_id, worker_address = next(iter(self.workers))
-        parsed = urlparse(worker_address)
-        host = parsed.hostname or "127.0.0.1"
-        base_port = parsed.port or 5555
-        scheme = parsed.scheme or "tcp"
-        result_query_port = base_port + 4
-
-        result_query_address = f"{scheme}://{host}:{result_query_port}"
+        query_address = result_query_address(worker_address)
 
         try:
-            requester = ReqRepPattern(result_query_address, is_server=False)
+            requester = ReqRepPattern(query_address, is_server=False)
             await requester.start()
             try:
                 query = {"action": "cancel", "task_id": task_id}
@@ -535,18 +505,11 @@ class Client:
         # Use the first available worker (control plane)
         worker_id, worker_address = next(iter(self.workers))
 
-        # Parse worker address to get result query port (base_port + 4)
-        parsed = urlparse(worker_address)
-        host = parsed.hostname or "127.0.0.1"
-        base_port = parsed.port or 5555
-        scheme = parsed.scheme or "tcp"
-        result_query_port = base_port + 4
-
-        result_query_address = f"{scheme}://{host}:{result_query_port}"
+        query_address = result_query_address(worker_address)
 
         try:
             # Create requester to query result
-            requester = ReqRepPattern(result_query_address, is_server=False)
+            requester = ReqRepPattern(query_address, is_server=False)
             await requester.start()
 
             try:
