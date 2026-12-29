@@ -182,18 +182,20 @@ class ManagementRequestHandler(SimpleHTTPRequestHandler):
             self.send_error(503, "Event bus not available")
             return
 
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("Connection", "keep-alive")
-        self._set_cors()
-        self.end_headers()
-
-        # Create a thread-safe queue and register with the event bus
+        # Register before sending headers so clients that wait for 200 OK
+        # cannot miss an event emitted immediately afterwards.
         t_queue: queue.Queue = queue.Queue()
-        self.server.sse_queues.append(t_queue)
+        with self.server.sse_lock:
+            self.server.sse_queues.append(t_queue)
 
         try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self._set_cors()
+            self.end_headers()
+
             while True:
                 try:
                     event = t_queue.get(timeout=15)
@@ -210,8 +212,9 @@ class ManagementRequestHandler(SimpleHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, OSError):
             logger.debug("SSE client disconnected")
         finally:
-            if t_queue in self.server.sse_queues:
-                self.server.sse_queues.remove(t_queue)
+            with self.server.sse_lock:
+                if t_queue in self.server.sse_queues:
+                    self.server.sse_queues.remove(t_queue)
 
     def _handle_cancel(self, task_id: str):
         """Cancel a task by ID (POST endpoint)."""
@@ -473,6 +476,7 @@ class ManagementServer:
         self.thread: Optional[threading.Thread] = None
         self._running = False
         self.sse_queues: list[queue.Queue] = []
+        self._sse_lock = threading.Lock()
 
         self.api_key = os.getenv("FASTWORKER_GUI_API_KEY")
         self.allowed_origins = os.getenv("FASTWORKER_GUI_CORS_ORIGIN", "*")
@@ -495,13 +499,15 @@ class ManagementServer:
 
         try:
             self.server = ThreadingHTTPServer((self.host, self.port), handler_class)
-            # Attach SSE queues to the server for thread-safe access
+            # Attach SSE queues and lock to the server for thread-safe access
             self.server.sse_queues = self.sse_queues
+            self.server.sse_lock = self._sse_lock
             self._running = True
 
-            # Start background task to bridge EventBus → SSE queues
+            # Subscribe directly to EventBus via a thread-safe callback that
+            # pushes into each client's queue.Queue (no second asyncio loop).
             if self.event_bus:
-                threading.Thread(target=self._bridge_events, daemon=True).start()
+                self.event_bus.add_listener(self._dispatch_event)
 
             self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
             self.thread.start()
@@ -512,27 +518,20 @@ class ManagementServer:
             logger.error(f"Failed to start management server: {e}")
             raise
 
-    def _bridge_events(self):
-        """Bridge asyncio EventBus events to thread-safe queues for SSE clients."""
-        import asyncio
-
-        async def bridge():
-            async for event in self.event_bus.subscribe():
-                for q in list(self.sse_queues):
-                    try:
-                        q.put_nowait(event)
-                    except queue.Full:
-                        pass
-
-        try:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            loop.run_until_complete(bridge())
-        except Exception as e:
-            logger.debug(f"Event bridge ended: {e}")
+    def _dispatch_event(self, event: dict) -> None:
+        """Forward EventBus events to thread-safe queues for SSE clients."""
+        with self._sse_lock:
+            queues = list(self.sse_queues)
+        for q in queues:
+            try:
+                q.put_nowait(event)
+            except queue.Full:
+                pass
 
     def stop(self):
         self._running = False
+        if self.event_bus:
+            self.event_bus.remove_listener(self._dispatch_event)
         if self.server:
             self.server.shutdown()
             self.server = None
