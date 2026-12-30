@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Dict, Optional
 from urllib.parse import urlparse
 
+from fastworker.patterns.addresses import priority_address, result_query_address
 from fastworker.patterns.nng_patterns import ReqRepPattern
 from fastworker.tasks.models import (
     Task,
@@ -116,29 +117,17 @@ class ControlPlaneWorker(Worker):
         # Clients use ReqRepPattern, so control plane must match.
         parsed = urlparse(base_address)
         host = parsed.hostname or "127.0.0.1"
-        base_port = parsed.port or 5555
         scheme = parsed.scheme or "tcp"
-
-        priority_ports = {
-            "critical": base_port,
-            "high": base_port + 1,
-            "normal": base_port + 2,
-            "low": base_port + 3,
-        }
 
         # Replace SurveyorRespondentPattern with ReqRepPattern (is_server=True means listen)
         self.critical_respondent = ReqRepPattern(
-            f"{scheme}://{host}:{priority_ports['critical']}", is_server=True
+            priority_address(base_address, "critical"), is_server=True
         )
-        self.high_respondent = ReqRepPattern(
-            f"{scheme}://{host}:{priority_ports['high']}", is_server=True
-        )
+        self.high_respondent = ReqRepPattern(priority_address(base_address, "high"), is_server=True)
         self.normal_respondent = ReqRepPattern(
-            f"{scheme}://{host}:{priority_ports['normal']}", is_server=True
+            priority_address(base_address, "normal"), is_server=True
         )
-        self.low_respondent = ReqRepPattern(
-            f"{scheme}://{host}:{priority_ports['low']}", is_server=True
-        )
+        self.low_respondent = ReqRepPattern(priority_address(base_address, "low"), is_server=True)
 
         # Event bus for state transition events → GUI SSE
         self.event_bus = EventBus()
@@ -191,10 +180,7 @@ class ControlPlaneWorker(Worker):
             )
 
         # Result query endpoint (for clients to query task results)
-        result_query_port = base_port + 4  # Use port 5559
-        self.result_query_server = ReqRepPattern(
-            f"{scheme}://{host}:{result_query_port}", is_server=True
-        )
+        self.result_query_server = ReqRepPattern(result_query_address(base_address), is_server=True)
 
         # Subworker management socket (for subworkers to register)
         self.subworker_registry = ReqRepPattern(
@@ -895,23 +881,10 @@ class ControlPlaneWorker(Worker):
             subworker_info = self.subworkers[subworker_id]
             subworker_address = subworker_info["address"]
 
-            # Parse address and create connection
-            parsed = urlparse(subworker_address)
-            host = parsed.hostname or "127.0.0.1"
-            base_port = parsed.port or 5555
-            scheme = parsed.scheme or "tcp"
-
-            priority_ports = {
-                "critical": base_port,
-                "high": base_port + 1,
-                "normal": base_port + 2,
-                "low": base_port + 3,
-            }
-
-            priority_address = f"{scheme}://{host}:{priority_ports[task.priority.value]}"
-
             # Create requester to send task
-            requester = ReqRepPattern(priority_address, is_server=False)
+            requester = ReqRepPattern(
+                priority_address(subworker_address, task.priority), is_server=False
+            )
             await requester.start()
 
             try:
