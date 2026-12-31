@@ -9,6 +9,7 @@
 - A timeout option for blocking task submission ([#18](https://github.com/neul-labs/fastworker/pull/18)).
 
 ### Fixed
+- Batch submission sends only the acknowledgement on the REP socket; per-task results are stored for `get_task_result`, and a batch that is not accepted marks its tasks `FAILURE` on the client ([#84](https://github.com/neul-labs/fastworker/issues/84)).
 - CLI commands return the handler's exit code, so failures exit non-zero ([#16](https://github.com/neul-labs/fastworker/pull/16)).
 - `fastworker submit --non-blocking` exits only after the control plane has accepted the task, and exits 1 if it cannot. `Client.enqueue()` does the same in code.
 - Cancelled tasks get a `CANCELLED` result and a `task.cancelled` event ([#68](https://github.com/neul-labs/fastworker/pull/68)).

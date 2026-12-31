@@ -556,7 +556,9 @@ class ControlPlaneWorker(Worker):
             cancel_event = asyncio.Event()
             self._cancel_events[task.id] = cancel_event
             self.active_tasks[task.id] = task
-            exec_task = asyncio.create_task(self._process_and_respond(task, respondent, priority))
+            # The batch acknowledgement below is the only reply to this
+            # request; per-task results are stored, not sent on the socket.
+            exec_task = asyncio.create_task(self._process_and_respond(task, None, priority))
             self._active_tasks.add(exec_task)
             exec_task.add_done_callback(lambda t, tid=task.id: self._cleanup_task(tid))
 
@@ -572,9 +574,11 @@ class ControlPlaneWorker(Worker):
         await respondent.send(ack)
 
     async def _process_and_respond(self, task: Task, respondent, priority: TaskPriority):
-        """Process a single task and send the result back to the client.
+        """Process a single task, store its result, and reply if asked.
 
-        ``respondent`` is None for an enqueued task, whose client has already been answered.
+        ``respondent`` is None for batch and enqueued tasks, whose request
+        has already been answered (batch acknowledgement / enqueue ack);
+        the result is only stored and fetched with ``get_task_result``.
         """
         # Check if task has a future ETA — schedule it
         if task.eta and task.eta > datetime.now():

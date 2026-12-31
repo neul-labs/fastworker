@@ -176,3 +176,36 @@ async def test_client_async_context_manager_stops_on_error():
     await real_sleep(0.05)
     assert not client.running
     assert bus.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply", [{"batch_accepted": False}, {}])
+async def test_submit_batch_rejected_marks_tasks_failure(reply):
+    """A batch that is not accepted leaves tasks FAILURE, not PENDING."""
+    import json
+
+    class FakeRequester:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def start(self):
+            pass
+
+        async def send(self, data):
+            pass
+
+        async def recv(self):
+            return json.dumps(reply).encode("utf-8")
+
+        def close(self):
+            pass
+
+    client = Client()
+    client.workers.add(("worker1", "tcp://127.0.0.1:5555"))
+
+    with patch("fastworker.clients.client.ReqRepPattern", FakeRequester):
+        task_ids = await client.submit_batch([{"task_name": "one"}, {"task_name": "two"}])
+
+    assert len(task_ids) == 2
+    for task_id in task_ids:
+        assert client.task_results[task_id].status == TaskStatus.FAILURE

@@ -462,3 +462,32 @@ async def test_cancel_stores_result_and_emits_event(control_plane, place):
     assert event["name"] == "task.cancelled"
     assert event["data"]["task_id"] == task.id
     assert control_plane._get_result(task.id).status == TaskStatus.CANCELLED
+
+
+@pytest.mark.asyncio
+async def test_batch_submit_sends_only_the_acknowledgement(control_plane):
+    """Batch tasks store results; the ack is the only send on the socket."""
+    sent = []
+
+    class FakeRespondent:
+        async def send(self, data):
+            sent.append(data)
+
+    async def fake_execute(task):
+        return TaskResult(task_id=task.id, status=TaskStatus.SUCCESS, result=task.name)
+
+    control_plane._execute_task = fake_execute
+    control_plane._select_subworker = lambda priority: None
+
+    task_dicts = [
+        Task(name="batch_one").model_dump(),
+        Task(name="batch_two").model_dump(),
+    ]
+    await control_plane._handle_batch_submit(task_dicts, FakeRespondent(), TaskPriority.NORMAL)
+    await asyncio.gather(*list(control_plane._active_tasks))
+
+    assert len(sent) == 1
+    for task_dict in task_dicts:
+        cached = control_plane._get_result(task_dict["id"])
+        assert cached is not None
+        assert cached.status == TaskStatus.SUCCESS
