@@ -446,8 +446,9 @@ class Client:
         Each task spec is a dict with: task_name, args (optional), kwargs (optional),
         priority (optional), eta (optional), countdown (optional).
 
-        Returns list of task IDs. All tasks are submitted atomically — either all
-        are queued or none.
+        Returns list of task IDs. If the control plane does not accept the
+        batch, every task is marked FAILURE locally instead of being left
+        PENDING as if it were queued.
         """
         from datetime import datetime, timedelta
 
@@ -503,6 +504,14 @@ class Client:
                     response = TaskSerializer.deserialize(response_data, self.serialization_format)
                     if response.get("batch_accepted"):
                         logger.info(f"Batch of {len(task_ids)} tasks accepted: {task_ids}")
+                    else:
+                        logger.error(f"Batch of {len(task_ids)} tasks was not accepted")
+                        for task in task_objects:
+                            self.task_results[task.id] = TaskResult(
+                                task_id=task.id,
+                                status=TaskStatus.FAILURE,
+                                error="Batch submission was not accepted by the control plane",
+                            )
                     return task_ids
                 finally:
                     requester.close()
