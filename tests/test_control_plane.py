@@ -1,6 +1,7 @@
 """Test cases for FastWorker ControlPlaneWorker."""
 
 import asyncio
+import time
 from collections import OrderedDict
 from datetime import datetime
 
@@ -99,10 +100,8 @@ def test_result_cache_ttl_expiration(control_plane):
     # Result should be available immediately
     assert control_plane._get_result(task_id) is not None
 
-    # Wait for TTL to expire
-    import asyncio
-
-    asyncio.get_event_loop().run_until_complete(asyncio.sleep(1.1))
+    # Wait for TTL to expire (the cache compares wall-clock datetimes)
+    time.sleep(1.1)
 
     # Result should be expired
     assert control_plane._get_result(task_id) is None

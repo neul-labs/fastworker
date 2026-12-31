@@ -118,6 +118,9 @@ def test_submit_task(mock_run, mock_client_class):
         mock_client_class.assert_called_once_with(discovery_address="tcp://127.0.0.1:5550")
         # Verify asyncio.run was called (which runs the submit coroutine)
         mock_run.assert_called_once()
+        # asyncio.run is mocked, so the coroutine is never awaited; close it
+        # explicitly instead of leaving it for the garbage collector.
+        mock_run.call_args.args[0].close()
 
 
 @patch("fastworker.cli.task_registry")
@@ -342,6 +345,9 @@ def test_submit_task_exit_codes(mock_run, mock_client_class):
     args = _cli_args(task_name="test_task", args=[], priority="normal", non_blocking=False)
     assert submit_task(args) == 1
     assert submit_task(args) == 0
+    # asyncio.run is mocked, so close the coroutines it was handed.
+    for call in mock_run.call_args_list:
+        call.args[0].close()
 
 
 def test_main_returns_handler_exit_code():
