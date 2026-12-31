@@ -498,7 +498,11 @@ class ControlPlaneWorker(Worker):
                     )
                     continue
 
-                task = Task(**task_data)
+                # `{"action": "enqueue", "task": ...}` is acknowledged as soon as the task is
+                # queued; any other message is a task whose sender waits for the result.
+                enqueue = isinstance(task_data, dict) and task_data.get("action") == "enqueue"
+
+                task = Task(**(task_data["task"] if enqueue else task_data))
                 logger.info(
                     f"Control plane {self.worker_id} received {priority} task "
                     f"{task.id} ({task.name})"
@@ -520,10 +524,14 @@ class ControlPlaneWorker(Worker):
 
                 # Spawn as tracked task to avoid blocking the recv loop
                 exec_task = asyncio.create_task(
-                    self._process_and_respond(task, respondent, priority)
+                    self._process_and_respond(task, None if enqueue else respondent, priority)
                 )
                 self._active_tasks.add(exec_task)
                 exec_task.add_done_callback(lambda t, tid=task.id: self._cleanup_task(tid))
+
+                if enqueue:
+                    ack = {"accepted": True, "task_id": task.id}
+                    await respondent.send(TaskSerializer.serialize(ack, self.serialization_format))
 
             except Exception as e:
                 if self.lifecycle.state == WorkerState.RUNNING:
@@ -564,7 +572,10 @@ class ControlPlaneWorker(Worker):
         await respondent.send(ack)
 
     async def _process_and_respond(self, task: Task, respondent, priority: TaskPriority):
-        """Process a single task and send the result back to the client."""
+        """Process a single task and send the result back to the client.
+
+        ``respondent`` is None for an enqueued task, whose client has already been answered.
+        """
         # Check if task has a future ETA — schedule it
         if task.eta and task.eta > datetime.now():
             import heapq
@@ -595,11 +606,12 @@ class ControlPlaneWorker(Worker):
             else:
                 result = await self._execute_task(task)
                 self._store_result(result)
-                result_data = TaskSerializer.serialize(
-                    result.model_dump(), self.serialization_format
-                )
-                await respondent.send(result_data)
-                logger.info(f"Control plane sent result for task {task.id}")
+                if respondent is not None:
+                    result_data = TaskSerializer.serialize(
+                        result.model_dump(), self.serialization_format
+                    )
+                    await respondent.send(result_data)
+                    logger.info(f"Control plane sent result for task {task.id}")
 
                 status = result.status.value
                 await self.event_bus.emit(
@@ -629,6 +641,8 @@ class ControlPlaneWorker(Worker):
                     "error": str(e),
                 },
             )
+            if respondent is None:
+                return
             try:
                 error_data = TaskSerializer.serialize(
                     error_result.model_dump(), self.serialization_format
@@ -895,7 +909,8 @@ class ControlPlaneWorker(Worker):
                 )
 
                 # Forward result back to original client
-                await original_respondent.send(result_data)
+                if original_respondent is not None:
+                    await original_respondent.send(result_data)
 
                 logger.info(f"Task {task.id} completed by subworker {subworker_id}")
 
