@@ -2,16 +2,20 @@
 
 import asyncio
 from collections import OrderedDict
-from datetime import datetime
+from datetime import datetime, timedelta
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from fastworker.clients.client import Client
 from fastworker.tasks.models import (
     Task,
     TaskPriority,
     TaskResult,
     TaskStatus,
 )
+from fastworker.tasks.registry import TaskRegistry
+from fastworker.tasks.serializer import TaskSerializer
 from fastworker.workers.control_plane import ControlPlaneWorker
 
 
@@ -462,3 +466,67 @@ async def test_cancel_stores_result_and_emits_event(control_plane, place):
     assert event["name"] == "task.cancelled"
     assert event["data"]["task_id"] == task.id
     assert control_plane._get_result(task.id).status == TaskStatus.CANCELLED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "task_name, expected", [("add", TaskStatus.SUCCESS), ("missing", TaskStatus.FAILURE)]
+)
+async def test_delayed_submission_ack_and_final_result(
+    control_plane, monkeypatch, task_name, expected
+):
+    # Connect the real client and scheduler through an in-memory request/reply transport.
+    reply = asyncio.Queue()
+    respondent = Mock(send=reply.put)
+    requester = Mock(start=AsyncMock(), recv=reply.get)
+
+    async def submit(data):
+        task = Task(**TaskSerializer.deserialize(data))
+        await control_plane._process_and_respond(task, respondent, task.priority)
+
+    requester.send = AsyncMock(side_effect=submit)
+    monkeypatch.setattr("fastworker.clients.client.ReqRepPattern", lambda *a, **kw: requester)
+    registry = TaskRegistry()
+    registry.register(lambda a, b: a + b, name="add")
+    monkeypatch.setattr("fastworker.workers.worker.task_registry", registry)
+    client = Client(timeout=0.05, retries=1)
+    client.workers.add(("worker", control_plane.base_address))
+    accepted = await client.submit_task(task_name, args=(2, 3), countdown=0.2)
+    assert accepted.status == TaskStatus.SCHEDULED
+    assert requester.send.await_count == 1
+    assert len(control_plane._scheduled_heap) == 1
+
+    await control_plane.lifecycle.start()
+    await control_plane.lifecycle.ready()
+    events = control_plane.event_bus.subscribe()
+    async with asyncio.timeout(5):
+        terminal_event = asyncio.create_task(anext(events))
+        scheduler = asyncio.create_task(control_plane._process_scheduled_tasks())
+        dispatcher = asyncio.create_task(control_plane._distribute_queued_tasks())
+        try:
+            event = await terminal_event
+            while event["name"] != f"task.{expected.value}":
+                event = await anext(events)
+            assert event["data"]["task_id"] == accepted.task_id
+            result = control_plane._get_result(accepted.task_id)
+            assert result.status == expected
+            if expected == TaskStatus.SUCCESS:
+                assert result.result == 5
+            else:
+                assert "missing" in result.error
+        finally:
+            for background in (terminal_event, scheduler, dispatcher):
+                background.cancel()
+            await asyncio.gather(terminal_event, scheduler, dispatcher, return_exceptions=True)
+            await events.aclose()
+
+
+@pytest.mark.asyncio
+async def test_delayed_batch_sends_only_the_batch_ack(control_plane):
+    task = Task(name="later", eta=datetime.now() + timedelta(minutes=1))
+    respondent = Mock(send=AsyncMock())
+    await control_plane._handle_batch_submit([task.model_dump()], respondent, task.priority)
+    await asyncio.gather(*control_plane._active_tasks)
+    respondent.send.assert_awaited_once()
+    ack = TaskSerializer.deserialize(respondent.send.await_args.args[0])
+    assert ack == {"batch_accepted": True, "task_ids": [task.id]}

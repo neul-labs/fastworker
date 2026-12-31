@@ -9,6 +9,7 @@
 - A timeout option for blocking task submission ([#18](https://github.com/neul-labs/fastworker/pull/18)).
 
 ### Fixed
+- Delayed submissions receive a scheduled acknowledgement, and their final results are available for lookup ([#85](https://github.com/neul-labs/fastworker/issues/85)).
 - CLI commands return the handler's exit code, so failures exit non-zero ([#16](https://github.com/neul-labs/fastworker/pull/16)).
 - Cancelled tasks get a `CANCELLED` result and a `task.cancelled` event ([#68](https://github.com/neul-labs/fastworker/pull/68)).
 
