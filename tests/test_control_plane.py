@@ -12,6 +12,7 @@ from fastworker.tasks.models import (
     TaskResult,
     TaskStatus,
 )
+from fastworker.tasks.serializer import TaskSerializer
 from fastworker.workers.control_plane import ControlPlaneWorker
 
 
@@ -462,3 +463,104 @@ async def test_cancel_stores_result_and_emits_event(control_plane, place):
     assert event["name"] == "task.cancelled"
     assert event["data"]["task_id"] == task.id
     assert control_plane._get_result(task.id).status == TaskStatus.CANCELLED
+
+
+class _FakeRequester:
+    """Stands in for ReqRepPattern in _send_task_to_subworker tests."""
+
+    instances = []
+
+    def __init__(self, address, is_server=False):
+        self.address = address
+        self.close_calls = 0
+        self.reply = None  # bytes to return, an exception to raise, or None to wait forever
+        _FakeRequester.instances.append(self)
+
+    async def start(self):
+        pass
+
+    async def send(self, data):
+        self.sent = data
+
+    async def recv(self):
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        if self.reply is None:
+            await asyncio.Event().wait()
+        return self.reply
+
+    def close(self):
+        self.close_calls += 1
+
+
+def _forward(control_plane, monkeypatch, reply):
+    """Register an active subworker and patch ReqRepPattern with a fake that replies ``reply``."""
+    _FakeRequester.instances = []
+
+    def make(address, is_server=False):
+        requester = _FakeRequester(address, is_server)
+        requester.reply = reply
+        return requester
+
+    monkeypatch.setattr("fastworker.workers.control_plane.ReqRepPattern", make)
+    control_plane.subworkers["sub-1"] = {
+        "address": "tcp://127.0.0.1:6000",
+        "status": "active",
+        "load": 0,
+        "last_seen": datetime.now(),
+    }
+    return Task(name="test_task")
+
+
+class _FakeRespondent:
+    def __init__(self):
+        self.sent = []
+
+    async def send(self, data):
+        self.sent.append(data)
+
+
+@pytest.mark.asyncio
+async def test_send_to_subworker_closes_socket_on_success(control_plane, monkeypatch):
+    task = Task(name="test_task")
+    result = TaskResult(task_id=task.id, status=TaskStatus.SUCCESS, result=1)
+    reply = TaskSerializer.serialize(result.model_dump(), control_plane.serialization_format)
+    task = _forward(control_plane, monkeypatch, reply)
+    respondent = _FakeRespondent()
+
+    await control_plane._send_task_to_subworker(task, "sub-1", respondent)
+
+    assert [r.close_calls for r in _FakeRequester.instances] == [1]
+    assert respondent.sent == [reply]
+    assert control_plane.subworkers["sub-1"]["load"] == 0
+    assert not control_plane.task_queue[task.priority]
+
+
+@pytest.mark.asyncio
+async def test_send_to_subworker_closes_socket_on_error(control_plane, monkeypatch):
+    task = _forward(control_plane, monkeypatch, RuntimeError("boom"))
+
+    await control_plane._send_task_to_subworker(task, "sub-1", None)
+
+    assert [r.close_calls for r in _FakeRequester.instances] == [1]
+    assert list(control_plane.task_queue[task.priority]) == [task]
+    assert control_plane.subworkers["sub-1"]["load"] == 0
+
+
+@pytest.mark.asyncio
+async def test_send_to_subworker_stops_waiting_when_marked_inactive(control_plane, monkeypatch):
+    """A subworker that never replies is given up on once it is marked inactive."""
+    control_plane._subworker_reply_check_interval = 0.01
+    task = _forward(control_plane, monkeypatch, None)
+
+    send = asyncio.create_task(control_plane._send_task_to_subworker(task, "sub-1", None))
+    await asyncio.sleep(0.05)
+    assert not send.done()  # a busy subworker keeps the task
+    assert not control_plane.task_queue[task.priority]
+
+    control_plane.subworkers["sub-1"]["status"] = "inactive"
+    await asyncio.wait_for(send, timeout=1)
+
+    assert [r.close_calls for r in _FakeRequester.instances] == [1]
+    assert list(control_plane.task_queue[task.priority]) == [task]
+    assert control_plane.subworkers["sub-1"]["load"] == 0
