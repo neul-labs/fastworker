@@ -5,8 +5,8 @@ import logging
 import os
 from collections import deque
 from typing import Any, Dict, Optional
-from urllib.parse import urlparse
 
+from fastworker.patterns.addresses import priority_address, result_query_address
 from fastworker.patterns.nng_patterns import (
     BusPattern,
     ReqRepPattern,
@@ -163,27 +163,13 @@ class Client:
         # Use the first available worker
         worker_id, worker_address = next(iter(self.workers))
 
-        # Parse worker address and create priority-specific address
-        parsed = urlparse(worker_address)
-        host = parsed.hostname or "127.0.0.1"
-        base_port = parsed.port or 5555
-        scheme = parsed.scheme or "tcp"
-
-        # Map priority to port offset
-        priority_ports = {
-            "critical": base_port,
-            "high": base_port + 1,
-            "normal": base_port + 2,
-            "low": base_port + 3,
-        }
-
-        priority_address = f"{scheme}://{host}:{priority_ports[task.priority.value]}"
+        task_address = priority_address(worker_address, task.priority)
 
         # Try to submit task with retries
         for attempt in range(self.retries + 1):
             try:
                 # Create requester for this priority (client dials to control plane)
-                requester = ReqRepPattern(priority_address, is_server=False)
+                requester = ReqRepPattern(task_address, is_server=False)
                 await requester.start()
 
                 try:
@@ -311,6 +297,76 @@ class Client:
         asyncio.create_task(self._submit_task_internal_with_error_handling(task))
         return task.id
 
+    async def enqueue(
+        self,
+        task_name: str,
+        *args,
+        priority: TaskPriority = TaskPriority.NORMAL,
+        eta: Optional[Any] = None,
+        countdown: Optional[float] = None,
+        **kwargs,
+    ) -> str:
+        """Hand a task to the control plane and return its ID, without waiting for the result.
+
+        Unlike delay(), this returns only once the control plane has accepted the task, so
+        the caller may exit straight away. The result stays on the control plane; read it
+        with get_task_result().
+
+        Args:
+            eta: Absolute time (datetime) when the task should execute.
+            countdown: Seconds from now to delay execution.
+
+        Raises:
+            asyncio.TimeoutError: No control plane accepted the task within the client's
+                timeout. If the message says that acceptance could not be confirmed, the task
+                was sent and may be queued. It is not sent again, so that it cannot run twice.
+            RuntimeError: The control plane's reply does not accept this task.
+        """
+        from datetime import datetime, timedelta
+
+        if countdown is not None:
+            eta = datetime.now() + timedelta(seconds=countdown)
+
+        task = Task(name=task_name, args=args, kwargs=kwargs, priority=priority, eta=eta)
+        sending = asyncio.Event()
+        try:
+            await asyncio.wait_for(self._enqueue_internal(task, sending), timeout=self.timeout)
+        except asyncio.TimeoutError:
+            if sending.is_set():
+                message = (
+                    f"could not confirm within {self.timeout}s that the control plane accepted "
+                    f"task {task.id}; it may already be queued"
+                )
+            else:
+                message = f"no control plane accepted the task within {self.timeout}s"
+            raise asyncio.TimeoutError(message) from None
+        record_task_metric("submitted", task_name, priority=task.priority.value)
+        return task.id
+
+    async def _enqueue_internal(self, task: Task, sending: asyncio.Event) -> None:
+        """Wait for a control plane, send it the task and wait for its acknowledgement.
+
+        Sets ``sending`` just before the task is sent: from then on it may be queued.
+        """
+        while not self.workers:
+            await asyncio.sleep(0.1)
+
+        _, worker_address = next(iter(self.workers))
+        requester = ReqRepPattern(priority_address(worker_address, task.priority), is_server=False)
+        await requester.start()
+        # By default the socket sends an unanswered request again after a minute
+        requester.socket.resend_time = -1
+        try:
+            message = {"action": "enqueue", "task": task.model_dump()}
+            sending.set()
+            await requester.send(TaskSerializer.serialize(message, self.serialization_format))
+            reply = TaskSerializer.deserialize(await requester.recv(), self.serialization_format)
+            accepted = isinstance(reply, dict) and reply.get("accepted") is True
+            if not accepted or reply.get("task_id") != task.id:
+                raise RuntimeError(f"Control plane did not accept task {task.id}: {reply}")
+        finally:
+            requester.close()
+
     async def _submit_task_internal_with_error_handling(self, task: Task):
         """Wrapper to handle errors in task submission."""
         try:
@@ -429,17 +485,7 @@ class Client:
             return task_ids
 
         worker_id, worker_address = next(iter(self.workers))
-        parsed = urlparse(worker_address)
-        host = parsed.hostname or "127.0.0.1"
-        base_port = parsed.port or 5555
-        scheme = parsed.scheme or "tcp"
-        priority_ports = {
-            "critical": base_port,
-            "high": base_port + 1,
-            "normal": base_port + 2,
-            "low": base_port + 3,
-        }
-        priority_address = f"{scheme}://{host}:{priority_ports[default_priority.value]}"
+        task_address = priority_address(worker_address, default_priority)
 
         batch_data = {
             "action": "batch_submit",
@@ -448,7 +494,7 @@ class Client:
 
         for attempt in range(self.retries + 1):
             try:
-                requester = ReqRepPattern(priority_address, is_server=False)
+                requester = ReqRepPattern(task_address, is_server=False)
                 await requester.start()
                 try:
                     serialized = TaskSerializer.serialize(batch_data, self.serialization_format)
@@ -480,16 +526,10 @@ class Client:
             return False
 
         worker_id, worker_address = next(iter(self.workers))
-        parsed = urlparse(worker_address)
-        host = parsed.hostname or "127.0.0.1"
-        base_port = parsed.port or 5555
-        scheme = parsed.scheme or "tcp"
-        result_query_port = base_port + 4
-
-        result_query_address = f"{scheme}://{host}:{result_query_port}"
+        query_address = result_query_address(worker_address)
 
         try:
-            requester = ReqRepPattern(result_query_address, is_server=False)
+            requester = ReqRepPattern(query_address, is_server=False)
             await requester.start()
             try:
                 query = {"action": "cancel", "task_id": task_id}
@@ -517,6 +557,15 @@ class Client:
             self._task_processor_task.cancel()
         self.discovery_bus.close()
 
+    async def __aenter__(self) -> "Client":
+        """Start the client, for use as ``async with Client() as client:``."""
+        await self.start()
+        return self
+
+    async def __aexit__(self, exc_type, exc_value, traceback) -> None:
+        """Stop the client when leaving an ``async with`` block."""
+        self.stop()
+
     async def get_task_result(self, task_id: str) -> Optional[TaskResult]:
         """Query task result from control plane."""
         if not self.workers:
@@ -526,18 +575,11 @@ class Client:
         # Use the first available worker (control plane)
         worker_id, worker_address = next(iter(self.workers))
 
-        # Parse worker address to get result query port (base_port + 4)
-        parsed = urlparse(worker_address)
-        host = parsed.hostname or "127.0.0.1"
-        base_port = parsed.port or 5555
-        scheme = parsed.scheme or "tcp"
-        result_query_port = base_port + 4
-
-        result_query_address = f"{scheme}://{host}:{result_query_port}"
+        query_address = result_query_address(worker_address)
 
         try:
             # Create requester to query result
-            requester = ReqRepPattern(result_query_address, is_server=False)
+            requester = ReqRepPattern(query_address, is_server=False)
             await requester.start()
 
             try:

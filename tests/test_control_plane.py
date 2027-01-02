@@ -100,9 +100,9 @@ def test_result_cache_ttl_expiration(control_plane):
     assert control_plane._get_result(task_id) is not None
 
     # Wait for TTL to expire
-    import asyncio
+    import time
 
-    asyncio.get_event_loop().run_until_complete(asyncio.sleep(1.1))
+    time.sleep(1.1)
 
     # Result should be expired
     assert control_plane._get_result(task_id) is None

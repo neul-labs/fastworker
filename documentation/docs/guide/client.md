@@ -38,15 +38,10 @@ client = Client(
 import asyncio
 
 async def main():
-    client = Client()
-
-    # Start the client
-    await client.start()
-
-    # Use the client...
-
-    # Stop the client
-    client.stop()
+    # Starts the client on entry and stops it on exit, even on error.
+    async with Client() as client:
+        # Use the client...
+        pass
 
 asyncio.run(main())
 ```

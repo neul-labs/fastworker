@@ -7,6 +7,7 @@ import signal
 from typing import Optional
 from urllib.parse import urlparse
 
+from fastworker.patterns.addresses import priority_address
 from fastworker.patterns.nng_patterns import BusPattern, ReqRepPattern
 from fastworker.tasks.models import TaskPriority
 from fastworker.tasks.serializer import SerializationFormat, TaskSerializer
@@ -82,31 +83,15 @@ class SubWorker(Worker):
 
         # Override patterns to use ReqRepPattern instead of SurveyorRespondentPattern.
         # Control plane uses ReqRepPattern to send tasks, so subworker must match.
-        parsed = urlparse(base_address)
-        host = parsed.hostname or "127.0.0.1"
-        base_port = parsed.port or 5555
-        scheme = parsed.scheme or "tcp"
-
-        priority_ports = {
-            "critical": base_port,
-            "high": base_port + 1,
-            "normal": base_port + 2,
-            "low": base_port + 3,
-        }
-
         # Replace SurveyorRespondentPattern with ReqRepPattern (is_server=True means listen)
         self.critical_respondent = ReqRepPattern(
-            f"{scheme}://{host}:{priority_ports['critical']}", is_server=True
+            priority_address(base_address, "critical"), is_server=True
         )
-        self.high_respondent = ReqRepPattern(
-            f"{scheme}://{host}:{priority_ports['high']}", is_server=True
-        )
+        self.high_respondent = ReqRepPattern(priority_address(base_address, "high"), is_server=True)
         self.normal_respondent = ReqRepPattern(
-            f"{scheme}://{host}:{priority_ports['normal']}", is_server=True
+            priority_address(base_address, "normal"), is_server=True
         )
-        self.low_respondent = ReqRepPattern(
-            f"{scheme}://{host}:{priority_ports['low']}", is_server=True
-        )
+        self.low_respondent = ReqRepPattern(priority_address(base_address, "low"), is_server=True)
 
         self.control_plane_address = control_plane_address
         self.registered = False

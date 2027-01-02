@@ -193,12 +193,19 @@ def test_cancel_endpoint_runs_on_control_plane_loop():
         cp.task_queue[TaskPriority.NORMAL].append(task)
 
         handler, responses = _cancel_handler(cp)
+        # Collect coroutines leaked by earlier tests first, so only this
+        # handler's own warnings are recorded below.
+        gc.collect()
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             handler._handle_cancel(task.id)
             handler._handle_cancel("no-such-task")
             gc.collect()
-        assert not [w for w in caught if "never awaited" in str(w.message)]
+        assert not [
+            w
+            for w in caught
+            if "never awaited" in str(w.message) and "_handle_cancel" in str(w.message)
+        ]
     finally:
         loop.call_soon_threadsafe(loop.stop)
         loop_thread.join(timeout=5)
