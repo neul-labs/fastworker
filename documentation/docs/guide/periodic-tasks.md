@@ -56,7 +56,7 @@ minute hour day-of-month month day-of-week
 | hour | 0-23 | `0`, `*/6`, `9` |
 | day-of-month | 1-31 | `1`, `15`, `*` |
 | month | 1-12 | `*`, `1`, `6` |
-| day-of-week | 0-6 (Sun=0) | `0`, `1-5`, `*` |
+| day-of-week | 0-7 (Sun=0 or 7) | `0`, `1-5`, `*` |
 
 ### Common Patterns
 

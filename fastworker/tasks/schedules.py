@@ -68,7 +68,8 @@ def cron_next(expression: str, from_time: datetime) -> Optional[datetime]:
     hours = _parse_cron_field(hour_field, 0, 23)
     days_of_month = _parse_cron_field(dom_field, 1, 31)
     months = _parse_cron_field(month_field, 1, 12)
-    days_of_week = _parse_cron_field(dow_field, 0, 6)
+    # Sunday is 0 in cron, and 7 is accepted for it too
+    days_of_week = {day % 7 for day in _parse_cron_field(dow_field, 0, 7)}
 
     # Start from the next minute
     candidate = from_time.replace(second=0, microsecond=0) + timedelta(minutes=1)
@@ -81,7 +82,7 @@ def cron_next(expression: str, from_time: datetime) -> Optional[datetime]:
             and candidate.day in days_of_month
             and candidate.hour in hours
             and candidate.minute in minutes
-            and candidate.weekday() in days_of_week
+            and candidate.isoweekday() % 7 in days_of_week
         ):
             return candidate
 
