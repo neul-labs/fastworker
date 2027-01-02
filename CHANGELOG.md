@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- [LangGraph example](fastworker/examples/langgraph_example.py) for submitting and polling a background task with FastAPI ([#88](https://github.com/neul-labs/fastworker/issues/88)).
 - `async with Client() as client:` starts the client on entry and stops it on exit, including when the block raises ([#62](https://github.com/neul-labs/fastworker/issues/62)).
 - Optional SQLite result store for the control plane, so results survive a restart ([#43](https://github.com/neul-labs/fastworker/pull/43)).
 - `fastworker health` for liveness probes ([#24](https://github.com/neul-labs/fastworker/pull/24)).

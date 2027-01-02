@@ -15,6 +15,38 @@ FastWorker is framework-agnostic and works with any Python web framework that su
 | Django 3.1+ | Native | Medium | Yes |
 | Django < 3.1 | Threading | Hard | With threading |
 
+## LangGraph and LangChain
+
+The [LangGraph example](https://github.com/neul-labs/fastworker/blob/main/fastworker/examples/langgraph_example.py)
+runs a two-node graph as one FastWorker task. The worker splits text into
+case-insensitive words and counts total and unique words. No model or API key
+is needed. A LangChain runnable can use the same pattern: construct and invoke
+it inside the task and return plain data.
+
+Run these commands from the repository root in separate terminals:
+
+```bash
+# Terminal 1
+uv run --group examples fastworker control-plane --no-gui --task-modules fastworker.examples.langgraph_example
+
+# Terminal 2
+uv run --group examples uvicorn fastworker.examples.langgraph_example:app
+```
+
+In [FastAPI's interactive docs](http://127.0.0.1:8000/docs), send
+`{"text": "Hello FastWorker hello"}` to `POST /runs`. Copy the returned
+`task_id` into `GET /runs/{task_id}`. If the status is `pending`, poll again.
+On success, the result contains `word_count: 3` and `unique_count: 2`.
+
+- Use `await fw.delay("analyze_text", text)` for long agent runs. Return the
+  task ID immediately and poll with `await fw.get_task_result(task_id)`.
+- Use `await fw.submit_task("analyze_text", args=(text,))` when a short run
+  can finish within the request timeout and the caller needs the result inline.
+
+FastWorker's default serializer uses JSON. Pass plain inputs and return a
+JSON-serializable state. For example, return a message's text instead of a
+LangChain message object. Keep the compiled graph in the worker.
+
 ## Flask Integration
 
 ### Flask with async/await (Flask 2.0+)
