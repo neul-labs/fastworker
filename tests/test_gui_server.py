@@ -224,3 +224,85 @@ def test_cancel_endpoint_without_control_plane_loop():
     handler, responses = _cancel_handler(cp)
     handler._handle_cancel("some-task")
     assert responses[0][0] == 503
+
+
+def test_sse_delivers_events_across_threads():
+    """SSE clients on another thread receive events emitted on the main loop promptly."""
+    import asyncio
+    import http.client
+    import json
+    import threading
+    import time
+
+    from fastworker.gui.server import ManagementServer
+    from fastworker.utils.event_bus import EventBus
+
+    event_bus = EventBus()
+    server = ManagementServer(
+        control_plane=MockControlPlane(),
+        host="127.0.0.1",
+        port=0,
+        event_bus=event_bus,
+    )
+    server.start()
+    port = server.server.server_address[1]
+    assert event_bus.subscriber_count() == 1
+
+    connected = threading.Event()
+    received: list[tuple[str, dict]] = []
+    errors: list[BaseException] = []
+
+    def read_sse():
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+        try:
+            conn.request("GET", "/api/events")
+            resp = conn.getresponse()
+            assert resp.status == 200
+            connected.set()
+
+            event_name = None
+            while len(received) < 3:
+                raw_line = resp.readline()
+                if not raw_line:
+                    break
+                line = raw_line.decode("utf-8").strip()
+                if line.startswith("event: "):
+                    event_name = line[len("event: ") :]
+                elif line.startswith("data: "):
+                    payload = json.loads(line[len("data: ") :])
+                    received.append((event_name, payload))
+                    event_name = None
+        except BaseException as exc:
+            errors.append(exc)
+            connected.set()
+        finally:
+            conn.close()
+
+    client_thread = threading.Thread(target=read_sse, daemon=True)
+    client_thread.start()
+
+    expected = [
+        ("task.queued", {"task_id": "t1", "seq": 1}),
+        ("task.started", {"task_id": "t1", "seq": 2}),
+        ("task.success", {"task_id": "t1", "seq": 3}),
+    ]
+
+    try:
+        assert connected.wait(timeout=2), "SSE client did not connect in time"
+
+        async def emit_all():
+            for name, data in expected:
+                await event_bus.emit(name, data)
+
+        start = time.monotonic()
+        asyncio.run(emit_all())
+        client_thread.join(timeout=1)
+        elapsed = time.monotonic() - start
+    finally:
+        server.stop()
+
+    assert not errors, f"SSE client raised: {errors}"
+    assert not client_thread.is_alive(), "SSE client did not receive all events within 1s"
+    assert elapsed < 1.0
+    assert received == expected
+    assert event_bus.subscriber_count() == 0
