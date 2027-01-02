@@ -1,6 +1,7 @@
 """Control Plane Worker implementation for FastWorker."""
 
 import asyncio
+import contextlib
 import logging
 import os
 import signal
@@ -48,6 +49,10 @@ class ControlPlaneWorker(Worker):
     """
 
     role = "control-plane"
+
+    # How often to check, while waiting for a subworker's reply, whether
+    # _monitor_subworkers has marked that subworker inactive.
+    _subworker_reply_check_interval = 1.0
 
     def __init__(
         self,
@@ -877,6 +882,7 @@ class ControlPlaneWorker(Worker):
 
     async def _send_task_to_subworker(self, task: Task, subworker_id: str, original_respondent):
         """Send a task to a subworker and forward the result back."""
+        requester = None
         try:
             subworker_info = self.subworkers[subworker_id]
             subworker_address = subworker_info["address"]
@@ -895,8 +901,10 @@ class ControlPlaneWorker(Worker):
                 # Update subworker load
                 self.subworkers[subworker_id]["load"] += 1
 
-                # Receive result
-                result_data = await requester.recv()
+                # Receive result. There is no fixed timeout: the subworker may hold the
+                # task in its own queue until a slot is free, and giving up then would
+                # re-queue a task it still runs later.
+                result_data = await self._recv_while_subworker_active(requester, subworker_id)
                 result_dict = TaskSerializer.deserialize(result_data, self.serialization_format)
                 result = TaskResult(**result_dict)
 
@@ -917,17 +925,45 @@ class ControlPlaneWorker(Worker):
             except Exception as e:
                 logger.error(f"Error sending task to subworker {subworker_id}: {e}")
                 # Update subworker load
-                self.subworkers[subworker_id]["load"] = max(
-                    0, self.subworkers[subworker_id]["load"] - 1
-                )
+                if subworker_id in self.subworkers:
+                    self.subworkers[subworker_id]["load"] = max(
+                        0, self.subworkers[subworker_id]["load"] - 1
+                    )
                 # Re-queue task or process locally
                 self.task_queue[task.priority].appendleft(task)
-                requester.close()
 
         except Exception as e:
             logger.error(f"Error in _send_task_to_subworker: {e}")
             # Re-queue task
             self.task_queue[task.priority].appendleft(task)
+
+        finally:
+            if requester is not None:
+                requester.close()
+
+    async def _recv_while_subworker_active(self, requester, subworker_id: str) -> bytes:
+        """Wait for the subworker's reply until ``_monitor_subworkers`` marks it inactive.
+
+        Raises ConnectionError if the subworker is marked inactive (or removed) first.
+        """
+        recv_task = asyncio.ensure_future(requester.recv())
+        try:
+            while True:
+                done, _ = await asyncio.wait(
+                    {recv_task}, timeout=self._subworker_reply_check_interval
+                )
+                if done:
+                    return recv_task.result()
+                info = self.subworkers.get(subworker_id)
+                if info is None or info["status"] != "active":
+                    raise ConnectionError(
+                        f"Subworker {subworker_id} was marked inactive before it replied"
+                    )
+        finally:
+            if not recv_task.done():
+                recv_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await recv_task
 
     async def _monitor_subworkers(self):
         """Monitor subworker health and status."""
