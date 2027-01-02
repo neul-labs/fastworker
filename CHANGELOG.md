@@ -13,6 +13,7 @@
 - CLI commands return the handler's exit code, so failures exit non-zero ([#16](https://github.com/neul-labs/fastworker/pull/16)).
 - `fastworker submit --non-blocking` exits only after the control plane has accepted the task, and exits 1 if it cannot. `Client.enqueue()` does the same in code.
 - Cancelled tasks get a `CANCELLED` result and a `task.cancelled` event ([#68](https://github.com/neul-labs/fastworker/pull/68)).
+- The control plane answers every registration and result query, also a bad one, so the requester does not wait forever ([#71](https://github.com/neul-labs/fastworker/pull/71)).
 
 ### Changed
 - The README warns against PICKLE serialization with untrusted input ([#42](https://github.com/neul-labs/fastworker/pull/42)).

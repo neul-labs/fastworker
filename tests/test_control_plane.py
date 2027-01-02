@@ -12,6 +12,7 @@ from fastworker.tasks.models import (
     TaskResult,
     TaskStatus,
 )
+from fastworker.tasks.serializer import TaskSerializer
 from fastworker.workers.control_plane import ControlPlaneWorker
 
 
@@ -462,3 +463,77 @@ async def test_cancel_stores_result_and_emits_event(control_plane, place):
     assert event["name"] == "task.cancelled"
     assert event["data"]["task_id"] == task.id
     assert control_plane._get_result(task.id).status == TaskStatus.CANCELLED
+
+
+class FakeReplySocket:
+    """Reply socket that receives the given requests and then waits."""
+
+    def __init__(self, *requests: bytes, send_error=None):
+        self.requests = list(requests)
+        self.send_error = send_error
+        self.replies = []
+
+    async def recv(self) -> bytes:
+        if self.requests:
+            return self.requests.pop(0)
+        await asyncio.Event().wait()
+
+    async def send(self, data: bytes) -> None:
+        self.replies.append(TaskSerializer.deserialize(data))
+        if self.send_error:
+            raise self.send_error
+
+
+HANDLERS = {
+    "subworker_registry": "_handle_subworker_registrations",
+    "result_query_server": "_handle_result_queries",
+}
+
+
+async def _run_handler(control_plane, socket_name, fake):
+    """Run the handler of a socket until it has handled every request."""
+    await control_plane.lifecycle.start()
+    await control_plane.lifecycle.ready()
+    setattr(control_plane, socket_name, fake)
+    handler = asyncio.create_task(getattr(control_plane, HANDLERS[socket_name])())
+    await asyncio.sleep(0.05)
+    assert not handler.done()
+    handler.cancel()
+
+
+@pytest.mark.asyncio
+async def test_registration_without_address_gets_an_error_reply(control_plane):
+    fake = FakeReplySocket(TaskSerializer.serialize({"subworker_id": "sw1"}))
+
+    await _run_handler(control_plane, "subworker_registry", fake)
+
+    assert len(fake.replies) == 1
+    assert fake.replies[0]["status"] == "error"
+    assert "address" in fake.replies[0]["error"]
+    assert control_plane.subworkers == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("socket_name", list(HANDLERS))
+@pytest.mark.parametrize("request_data", [b"\xff not json", b"[1, 2]"])
+async def test_unreadable_request_gets_an_error_reply(control_plane, socket_name, request_data):
+    """The next request is still handled afterwards."""
+    good = TaskSerializer.serialize({"subworker_id": "sw1", "address": "tcp://h:1", "task_id": "x"})
+    fake = FakeReplySocket(request_data, good)
+
+    await _run_handler(control_plane, socket_name, fake)
+
+    assert len(fake.replies) == 2
+    assert fake.replies[0]["status"] == "error"
+    assert fake.replies[0]["error"]
+    assert fake.replies[1].get("status") != "error"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("socket_name", list(HANDLERS))
+async def test_failing_error_reply_does_not_stop_the_handler(control_plane, socket_name):
+    fake = FakeReplySocket(b"not json", b"not json", send_error=OSError("closed"))
+
+    await _run_handler(control_plane, socket_name, fake)
+
+    assert len(fake.replies) == 2
