@@ -12,6 +12,7 @@ from fastworker.tasks.models import (
     TaskResult,
     TaskStatus,
 )
+from fastworker.tasks.serializer import TaskSerializer
 from fastworker.workers.control_plane import ControlPlaneWorker
 
 
@@ -462,3 +463,33 @@ async def test_cancel_stores_result_and_emits_event(control_plane, place):
     assert event["name"] == "task.cancelled"
     assert event["data"]["task_id"] == task.id
     assert control_plane._get_result(task.id).status == TaskStatus.CANCELLED
+
+
+@pytest.mark.asyncio
+async def test_health_reply_counts_active_subworkers(control_plane):
+    control_plane.subworkers = {"sw1": {"status": "active"}, "sw2": {"status": "inactive"}}
+    await control_plane.lifecycle.start()
+    await control_plane.lifecycle.ready()
+    reply = asyncio.get_running_loop().create_future()
+
+    class HealthProbe:
+        requests = [TaskSerializer.serialize({"action": "health"})]
+
+        async def recv(self):
+            if self.requests:
+                return self.requests.pop()
+            await asyncio.Event().wait()
+
+        async def send(self, data):
+            reply.set_result(TaskSerializer.deserialize(data))
+
+    loop_task = asyncio.create_task(
+        control_plane._process_tasks(HealthProbe(), TaskPriority.CRITICAL)
+    )
+    try:
+        health = await asyncio.wait_for(reply, timeout=1)
+    finally:
+        loop_task.cancel()
+
+    assert health["workers"] == 2  # the control plane and sw1
+    assert health["inactive_workers"] == 1
